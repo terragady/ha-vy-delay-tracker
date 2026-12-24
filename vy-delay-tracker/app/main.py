@@ -765,7 +765,23 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         params = parse_qs(parsed.query)
         if path in ("/", "/index.html"):
-            self.reply((STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
+            self.reply(
+                (STATIC_DIR / "index.html").read_bytes(),
+                "text/html; charset=utf-8",
+                extra_headers={"Cache-Control": "no-cache"},
+            )
+        elif path == "/styles.css":
+            self.reply(
+                (STATIC_DIR / "styles.css").read_bytes(),
+                "text/css; charset=utf-8",
+                extra_headers={"Cache-Control": "no-cache"},
+            )
+        elif path == "/app.js":
+            self.reply(
+                (STATIC_DIR / "app.js").read_bytes(),
+                "application/javascript; charset=utf-8",
+                extra_headers={"Cache-Control": "no-cache"},
+            )
         elif path == "/api/claims":
             self.reply(query_claims(params))
         elif path == "/api/claims.csv":

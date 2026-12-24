@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Split frontend into clean `index.html`, `styles.css`, and `app.js` with `Cache-Control: no-cache` so updates show up immediately.
+- Redesigned UI layout and styling: fixed stretched Settings inputs, organized General settings into clean 2-column sections, added status-colored accents on delay cards, and refined dark/light theme contrast.
+
 ## 0.4.0
 
 - Added automatic catch-up scanning (up to 14 days after downtime), background 30/90-day backfill with live progress bar, scan health banner, and a **Test notification** button in Settings.

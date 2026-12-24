@@ -225,12 +225,15 @@ class AppApiTests(unittest.TestCase):
         stats = json.loads(stats_raw)
         self.assertEqual([h["hour"] for h in stats["by_hour"]], ["07:00", "16:00"])
 
-    def test_frontend_js_syntax(self):
-        html = (APP_DIR / "static" / "index.html").read_text()
-        start = html.index("<script>") + len("<script>")
-        end = html.rindex("</script>")
+    def test_frontend_assets_and_js_syntax(self):
+        js = (APP_DIR / "static" / "app.js").read_text()
+        for path, mime in [("/", "text/html"), ("/styles.css", "text/css"), ("/app.js", "application/javascript")]:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}") as r:
+                self.assertEqual(r.status, 200)
+                self.assertIn(mime, r.headers.get("Content-Type", ""))
+                self.assertEqual(r.headers.get("Cache-Control"), "no-cache")
         try:
-            proc = subprocess.run(["node", "--check"], input=html[start:end], text=True, capture_output=True)
+            proc = subprocess.run(["node", "--check"], input=js, text=True, capture_output=True)
         except FileNotFoundError:
             self.skipTest("node not installed")
         self.assertEqual(proc.returncode, 0, proc.stderr)
