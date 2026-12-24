@@ -57,11 +57,21 @@ def add_months(day, months):
     return date(year, month, min(day.day, last_day))
 
 
+def supervisor_token():
+    token = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
+    if token:
+        return token
+    s6_path = Path("/run/s6/container_environment/SUPERVISOR_TOKEN")
+    if s6_path.exists():
+        return s6_path.read_text().strip()
+    return ""
+
+
 def ingress_url():
     global _ingress_url
     if _ingress_url:
         return _ingress_url
-    token = os.environ.get("SUPERVISOR_TOKEN")
+    token = supervisor_token()
     if token:
         try:
             req = urllib.request.Request(
@@ -82,12 +92,15 @@ def notify(title, message):
     service = OPTIONS.get("notify_service", "").strip().removeprefix("notify.")
     if not service:
         return
+    token = supervisor_token()
+    if not token:
+        raise RuntimeError("SUPERVISOR_TOKEN not available")
     url = ingress_url()
     body = {"title": title, "message": message, "data": {"url": url, "clickAction": url}}
     request = urllib.request.Request(
         f"http://supervisor/core/api/services/notify/{service}",
         json.dumps(body).encode(),
-        {"Authorization": f"Bearer {os.environ['SUPERVISOR_TOKEN']}", "Content-Type": "application/json"},
+        {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
     )
     urllib.request.urlopen(request, timeout=30).close()
 
@@ -105,7 +118,10 @@ def notify_new_claims():
         rows = db.execute("SELECT * FROM claims WHERE notified = 0 AND status = 'unclaimed'").fetchall()
     if not rows:
         return
-    message = describe(rows[0]) if len(rows) == 1 else "\n".join(describe(r) for r in rows)
+    lines = [describe(r) for r in rows[:5]]
+    if len(rows) > 5:
+        lines.append(f"+ {len(rows) - 5} more in Vy Delays")
+    message = "\n".join(lines)
     title = "Vy delay to claim" if len(rows) == 1 else f"{len(rows)} Vy delays to claim"
     notify(title, message)
     with db_lock:

@@ -5,4 +5,5 @@ RUN apk add --no-cache python3 tzdata ca-certificates
 
 COPY app /app
 
+ENTRYPOINT []
 CMD ["python3", "/app/main.py"]
