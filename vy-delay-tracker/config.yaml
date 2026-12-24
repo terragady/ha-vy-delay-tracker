@@ -1,5 +1,5 @@
 name: Vy Delay Tracker
-version: "0.1.1"
+version: "0.1.2"
 slug: vy_delay_tracker
 description: Finds Vy train delays and cancellations that qualify for compensation and tracks your claims.
 arch:

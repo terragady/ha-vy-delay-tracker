@@ -129,7 +129,9 @@ def find_qualifying(journeys, trip):
                 "dep_local": aimed_dep.strftime("%H:%M"),
                 "dep_utc": aimed_dep.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
                 "arr_local": aimed_arr.strftime("%H:%M"),
-                "final_stop": calls[-1]["stopPointName"].removesuffix(" stasjon"),
+                "final_stop": next(
+                    (c["stopPointName"] for c in reversed(calls) if c["stopPointName"]), ""
+                ).removesuffix(" stasjon"),
                 "kind": kind,
                 "delay_minutes": delay,
                 "note": note,
@@ -141,6 +143,7 @@ def find_qualifying(journeys, trip):
 def claim_url(claim, contact_name="", contact_email=""):
     params = {
         "step": "4",
+        "ticketInputType": "MANUAL",
         "manualJourneyInfo.departureStation.stationName": claim["from_name"],
         "manualJourneyInfo.departureStation.nsrCode": claim["from_nsr"],
         "manualJourneyInfo.arrivalStation.stationName": claim["to_name"],
