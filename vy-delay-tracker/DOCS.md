@@ -6,7 +6,7 @@ Tracks Vy train delays and cancellations that qualify for compensation (> 30 min
 
 1. Start the app and enable **Show in sidebar**.
 2. Open **Vy Delays** in the sidebar and click **Settings**.
-3. Pick your mobile app notify service (for example `notify.mobile_app_my_phone`), set your daily scan time, and optionally enter your 30-day pass price and Vy contact name/email.
+3. Pick your mobile app notify service (for example `notify.mobile_app_my_phone`), set your daily scan time, and optionally enter your 30-day pass price, Vy contact name/email, and 11-digit Norwegian bank account number for autofill.
 4. Under **Tracked routes**, tick the routes you want to monitor, remove ones you do not need, or add new routes using the built-in station search.
 
 Settings saved in the **Settings** tab are stored in `/data/claims.db` and take effect right away without restarting.

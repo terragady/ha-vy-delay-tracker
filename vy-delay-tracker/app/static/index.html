@@ -397,6 +397,11 @@
           <label for="s-email">Contact email (Vy form)</label>
           <input id="s-email" type="email" placeholder="Optional">
         </div>
+        <div class="field">
+          <label for="s-bank">Norwegian bank account (11 digits, Vy form)</label>
+          <input id="s-bank" inputmode="numeric" placeholder="Optional, e.g. 1234.56.78901">
+          <div class="muted">Optional. Stored locally and added to the Vy form link (never in push notifications).</div>
+        </div>
       </div>
       <div class="actions" style="margin-top: 14px;">
         <button id="save-general" class="primary">Save settings</button>
@@ -855,6 +860,7 @@ function renderSettings() {
   document.getElementById("s-price").value = s.pass_price ?? 0;
   document.getElementById("s-name").value = s.contact_name || "";
   document.getElementById("s-email").value = s.contact_email || "";
+  document.getElementById("s-bank").value = s.bank_account || "";
   updatePriceHint();
 
   const activeCount = s.trips.filter((t) => t.enabled).length;
@@ -965,6 +971,7 @@ document.getElementById("save-general").onclick = () => {
     pass_price: Number(document.getElementById("s-price").value) || 0,
     contact_name: document.getElementById("s-name").value.trim(),
     contact_email: document.getElementById("s-email").value.trim(),
+    bank_account: document.getElementById("s-bank").value.trim(),
   });
 };
 

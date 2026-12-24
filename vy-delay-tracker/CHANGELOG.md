@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Added optional 11-digit Norwegian bank account autofill in Settings (passed in the Vy form link, never in push notifications).
+
 ## 0.3.0
 
 - Added custom app icon and logo.

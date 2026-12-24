@@ -79,6 +79,7 @@ def load_options_file():
         "pass_price": int(raw.get("pass_price") or 0),
         "contact_name": str(raw.get("contact_name") or "").strip(),
         "contact_email": str(raw.get("contact_email") or "").strip(),
+        "bank_account": re.sub(r"[\s.]", "", str(raw.get("bank_account") or "")),
         "trips": [normalize_trip(t) for t in raw.get("trips", [])],
     }
 
@@ -87,6 +88,7 @@ def get_settings():
     saved = get_meta("settings")
     if saved:
         data = json.loads(saved)
+        data.setdefault("bank_account", "")
         data["trips"] = [normalize_trip(t) for t in data.get("trips", [])]
         return data
     seeded = load_options_file()
@@ -105,6 +107,10 @@ def validate_settings(payload):
     if pass_price < 0:
         raise ValueError("pass_price must be 0 or more")
 
+    bank_account = re.sub(r"[\s.]", "", str(payload.get("bank_account") or ""))
+    if bank_account and not re.fullmatch(r"\d{11}", bank_account):
+        raise ValueError("Norwegian bank account must be 11 digits")
+
     trips = []
     for raw in payload.get("trips", []):
         trip = normalize_trip(raw)
@@ -118,6 +124,7 @@ def validate_settings(payload):
         "pass_price": pass_price,
         "contact_name": str(payload.get("contact_name") or "").strip(),
         "contact_email": str(payload.get("contact_email") or "").strip(),
+        "bank_account": bank_account,
         "trips": trips,
     }
 
@@ -265,7 +272,12 @@ def scheduler():
 
 def serialize(row, settings):
     claim = dict(row)
-    claim["claim_url"] = scan.claim_url(claim, settings.get("contact_name", ""), settings.get("contact_email", ""))
+    claim["claim_url"] = scan.claim_url(
+        claim,
+        settings.get("contact_name", ""),
+        settings.get("contact_email", ""),
+        settings.get("bank_account", ""),
+    )
     claim["deadline"] = add_months(date.fromisoformat(claim["operating_date"]), 3).isoformat()
     return claim
 

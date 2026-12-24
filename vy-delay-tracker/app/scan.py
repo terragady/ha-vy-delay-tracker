@@ -160,7 +160,7 @@ def find_qualifying(journeys, trip):
     return found
 
 
-def claim_url(claim, contact_name="", contact_email=""):
+def claim_url(claim, contact_name="", contact_email="", bank_account=""):
     params = {
         "step": "4",
         "ticketInputType": "MANUAL",
@@ -180,4 +180,7 @@ def claim_url(claim, contact_name="", contact_email=""):
         params["contactInfo.name"] = contact_name
     if contact_email:
         params["contactInfo.email"] = contact_email
+    if bank_account:
+        params["bankDetails.accountType"] = "NORWEGIAN"
+        params["bankDetails.norwegianAccountNumber"] = bank_account
     return f"{CLAIM_FORM}?{urlencode(params)}"
