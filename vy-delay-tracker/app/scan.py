@@ -1,0 +1,160 @@
+import csv
+import gzip
+import io
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+OSLO = ZoneInfo("Europe/Oslo")
+FILE_URL = "https://storage.googleapis.com/siri_et_files_data-entur-no/siri-et/daily/{date}/VYG/000000000000.csv.gz"
+CLAIM_FORM = "https://www.vy.no/kundeservice/skjema/prisavslag-og-erstatning"
+MIN_DELAY_MINUTES = 30
+
+
+def fetch_day(day):
+    """Returns the CSV text for an operating date, or None if Entur has not published it."""
+    try:
+        with urllib.request.urlopen(FILE_URL.format(date=day.isoformat()), timeout=60) as resp:
+            return gzip.decompress(resp.read()).decode("utf-8")
+    except urllib.error.HTTPError as err:
+        if err.code in (403, 404):
+            return None
+        raise
+
+
+def local_time(value):
+    # The aimed/arrival/departure columns are Oslo local time despite the UTC suffix.
+    if not value:
+        return None
+    return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=OSLO)
+
+
+def whole_minutes(moment):
+    return moment.replace(second=0, microsecond=0)
+
+
+def norm(name):
+    return name.casefold().strip().removesuffix(" stasjon")
+
+
+def group_journeys(text):
+    journeys = {}
+    for row in csv.DictReader(io.StringIO(text)):
+        journeys.setdefault(row["datedServiceJourneyId"], []).append(row)
+    for calls in journeys.values():
+        calls.sort(key=lambda c: int(c["sequenceNr"]))
+    return journeys
+
+
+def is_cancelled(calls, call_a, call_b):
+    return (
+        calls[0]["journeyCancellation"] == "true"
+        or call_a["stopCancellation"] == "true"
+        or call_b["stopCancellation"] == "true"
+    )
+
+
+def served_journeys(journeys, name_a, name_b):
+    served = []
+    for calls in journeys.values():
+        call_a = next((c for c in calls if norm(c["stopPointName"]) == name_a), None)
+        call_b = next((c for c in calls if norm(c["stopPointName"]) == name_b), None)
+        if call_a and call_b and int(call_a["sequenceNr"]) < int(call_b["sequenceNr"]):
+            if call_a["aimedDepartureTime"] and call_b["aimedArrivalTime"]:
+                served.append((calls, call_a, call_b))
+    return served
+
+
+def minutes_between(later, earlier):
+    return int((whole_minutes(later) - whole_minutes(earlier)).total_seconds() // 60)
+
+
+def find_qualifying(journeys, trip):
+    """Journeys on the trip that arrived more than 30 minutes late, or were cancelled and
+    whose replacement (next running train from A to B) arrived more than 30 minutes late."""
+    name_a, name_b = norm(trip["from_name"]), norm(trip["to_name"])
+    lines = {line.casefold() for line in trip["lines"]}
+    served = served_journeys(journeys, name_a, name_b)
+    replacements = sorted(
+        (s for s in served if not is_cancelled(*s)),
+        key=lambda s: local_time(s[1]["aimedDepartureTime"]),
+    )
+
+    found = []
+    for calls, call_a, call_b in served:
+        line = calls[0]["lineRef"].split(":")[-1]
+        if line.casefold() not in lines:
+            continue
+        aimed_dep = local_time(call_a["aimedDepartureTime"])
+        aimed_arr = local_time(call_b["aimedArrivalTime"])
+
+        if is_cancelled(calls, call_a, call_b):
+            kind = "cancelled"
+            replacement = next(
+                (r for r in replacements if local_time(r[1]["aimedDepartureTime"]) > aimed_dep), None
+            )
+            if replacement:
+                arr_raw = replacement[2]["arrivalTime"] or replacement[2]["aimedArrivalTime"]
+                delay = minutes_between(local_time(arr_raw), aimed_arr)
+                note = "Replacement {} {} from {}{}".format(
+                    replacement[0][0]["lineRef"].split(":")[-1],
+                    local_time(replacement[1]["aimedDepartureTime"]).strftime("%H:%M"),
+                    trip["from_name"],
+                    "" if replacement[2]["arrivalTime"] else " (scheduled)",
+                )
+            else:
+                delay, note = None, "No later train that day"
+            if delay is not None and delay <= MIN_DELAY_MINUTES:
+                continue
+        else:
+            kind, note = "delay", ""
+            if not call_b["arrivalTime"]:
+                continue
+            delay = minutes_between(local_time(call_b["arrivalTime"]), aimed_arr)
+            if delay <= MIN_DELAY_MINUTES:
+                continue
+
+        found.append(
+            {
+                "key": f"{calls[0]['datedServiceJourneyId']}|{trip['from_name']}|{trip['to_name']}",
+                "trip": trip["name"],
+                "from_name": trip["from_name"],
+                "from_nsr": trip["from_nsr"],
+                "to_name": trip["to_name"],
+                "to_nsr": trip["to_nsr"],
+                "line": line,
+                "operating_date": calls[0]["operatingDate"],
+                "dep_local": aimed_dep.strftime("%H:%M"),
+                "dep_utc": aimed_dep.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+                "arr_local": aimed_arr.strftime("%H:%M"),
+                "final_stop": calls[-1]["stopPointName"].removesuffix(" stasjon"),
+                "kind": kind,
+                "delay_minutes": delay,
+                "note": note,
+            }
+        )
+    return found
+
+
+def claim_url(claim, contact_name="", contact_email=""):
+    params = {
+        "step": "4",
+        "manualJourneyInfo.departureStation.stationName": claim["from_name"],
+        "manualJourneyInfo.departureStation.nsrCode": claim["from_nsr"],
+        "manualJourneyInfo.arrivalStation.stationName": claim["to_name"],
+        "manualJourneyInfo.arrivalStation.nsrCode": claim["to_nsr"],
+        "manualJourneyInfo.date": claim["operating_date"],
+        "manualJourneyInfo.time": claim["dep_local"],
+        "departureList": f"{claim['line']}-{claim['dep_utc']}-{claim['final_stop']}",
+        "complaintType": "DELAY_OR_CANCELLATION",
+        "arrivedAtDestination": "YES",
+        "hadExpenses": "NO",
+        "manualJourneyInfo.returnJourney.hasReturn": "false",
+    }
+    if contact_name:
+        params["contactInfo.name"] = contact_name
+    if contact_email:
+        params["contactInfo.email"] = contact_email
+    return f"{CLAIM_FORM}?{urlencode(params)}"
