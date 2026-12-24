@@ -18,12 +18,15 @@ STATIC_DIR = Path(__file__).parent / "static"
 STATUSES = ("unclaimed", "submitted", "paid", "no_compensation", "ignored")
 LOOKBACK_DAYS = 3
 RETRY_SECONDS = 1800
+MAX_BODY_BYTES = 1_048_576
+INGRESS_HOSTS = {"172.30.32.2", "127.0.0.1", "::1"}
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _ingress_url = None
 
 db = sqlite3.connect(DATA_DIR / "claims.db", check_same_thread=False)
 db.row_factory = sqlite3.Row
 db_lock = threading.RLock()
+scan_lock = threading.Lock()
 db.executescript(
     """
     CREATE TABLE IF NOT EXISTS claims (
@@ -50,8 +53,8 @@ def get_meta(key):
 
 def set_meta(key, value):
     with db_lock:
-        db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
-        db.commit()
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
 
 
 def normalize_trip(trip):
@@ -224,33 +227,46 @@ def notify_new_claims():
     title = "Vy delay to claim" if len(rows) == 1 else f"{len(rows)} Vy delays to claim"
     notify(title, message)
     with db_lock:
-        db.executemany("UPDATE claims SET notified = 1 WHERE id = ?", [(r["id"],) for r in rows])
-        db.commit()
+        with db:
+            db.executemany("UPDATE claims SET notified = 1 WHERE id = ?", [(r["id"],) for r in rows])
 
 
 def run_scan():
-    """Scans the last few finished days for enabled routes. Returns True if yesterday was available."""
-    trips = [t for t in get_settings()["trips"] if t.get("enabled", True)]
-    yesterday = datetime.now(scan.OSLO).date() - timedelta(days=1)
-    latest_available = False
-    if trips:
-        for offset in range(LOOKBACK_DAYS):
-            day = yesterday - timedelta(days=offset)
-            text = scan.fetch_day(day)
-            if text is None:
-                continue
-            latest_available = latest_available or offset == 0
-            journeys = scan.group_journeys(text)
-            with db_lock:
+    """Scans the last few finished days for enabled routes.
+    Returns (latest_available, days_loaded, added_count)."""
+    if not scan_lock.acquire(blocking=False):
+        raise BlockingIOError("Scan already in progress")
+    try:
+        trips = [t for t in get_settings()["trips"] if t.get("enabled", True)]
+        yesterday = datetime.now(scan.OSLO).date() - timedelta(days=1)
+        latest_available = False
+        days_loaded = 0
+        added = 0
+        if trips:
+            for offset in range(LOOKBACK_DAYS):
+                day = yesterday - timedelta(days=offset)
+                text = scan.fetch_day(day)
+                if text is None:
+                    continue
+                days_loaded += 1
+                latest_available = latest_available or offset == 0
+                journeys = scan.group_journeys(text)
+                batch = []
                 for trip in trips:
-                    for claim in scan.find_qualifying(journeys, trip):
-                        columns = ", ".join(claim)
-                        marks = ", ".join(f":{k}" for k in claim)
-                        db.execute(f"INSERT OR IGNORE INTO claims ({columns}) VALUES ({marks})", claim)
-                db.commit()
-    set_meta("last_scan", datetime.now(scan.OSLO).isoformat(timespec="minutes"))
-    notify_new_claims()
-    return latest_available
+                    batch.extend(scan.find_qualifying(journeys, trip))
+                if batch:
+                    with db_lock:
+                        with db:
+                            for claim in batch:
+                                columns = ", ".join(claim)
+                                marks = ", ".join(f":{k}" for k in claim)
+                                cur = db.execute(f"INSERT OR IGNORE INTO claims ({columns}) VALUES ({marks})", claim)
+                                added += cur.rowcount
+        set_meta("last_scan", datetime.now(scan.OSLO).isoformat(timespec="minutes"))
+        notify_new_claims()
+        return latest_available, days_loaded, added
+    finally:
+        scan_lock.release()
 
 
 def scheduler():
@@ -263,8 +279,11 @@ def scheduler():
         if now >= due and get_meta("last_scan_date") != today and time.time() - last_attempt > RETRY_SECONDS:
             last_attempt = time.time()
             try:
-                if run_scan():
+                latest_ok, _, _ = run_scan()
+                if latest_ok:
                     set_meta("last_scan_date", today)
+            except BlockingIOError:
+                pass
             except Exception as err:
                 print(f"Scan failed: {err}", flush=True)
         time.sleep(60)
@@ -503,6 +522,14 @@ def compute_stats():
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30
+
+    def allow_client(self):
+        if supervisor_token() and self.client_address[0] not in INGRESS_HOSTS:
+            self.reply({"error": "forbidden"}, status=403)
+            return False
+        return True
+
     def reply(self, body, content_type="application/json", status=200):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
@@ -512,6 +539,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if not self.allow_client():
+            return
         parsed = urlsplit(self.path)
         path = parsed.path
         params = parse_qs(parsed.query)
@@ -533,8 +562,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": "not found"}, status=404)
 
     def do_POST(self):
+        if not self.allow_client():
+            return
         path = urlsplit(self.path).path
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self.reply({"error": "invalid content-length"}, status=400)
+        if length < 0 or length > MAX_BODY_BYTES:
+            return self.reply({"error": "payload too large"}, status=413)
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
@@ -542,10 +578,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/scan":
             try:
-                run_scan()
+                _, days_loaded, added = run_scan()
+            except BlockingIOError as err:
+                return self.reply({"error": str(err)}, status=409)
             except Exception as err:
                 return self.reply({"error": str(err)}, status=502)
-            return self.reply({"ok": True})
+            return self.reply({"ok": True, "days_loaded": days_loaded, "added": added})
 
         if path == "/api/settings":
             try:
@@ -567,13 +605,16 @@ class Handler(BaseHTTPRequestHandler):
                     paid_value = float(paid)
                 except (TypeError, ValueError):
                     return self.reply({"error": "invalid paid_nok"}, status=400)
+            try:
+                claim_id = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                return self.reply({"error": "invalid id"}, status=400)
             with db_lock:
-                db.execute(
-                    "UPDATE claims SET status = ?, case_number = ?, paid_nok = ? WHERE id = ?",
-                    (status, str(payload.get("case_number", "")).strip(), paid_value,
-                     int(path.rsplit("/", 1)[1])),
-                )
-                db.commit()
+                with db:
+                    db.execute(
+                        "UPDATE claims SET status = ?, case_number = ?, paid_nok = ? WHERE id = ?",
+                        (status, str(payload.get("case_number", "")).strip(), paid_value, claim_id),
+                    )
             return self.reply({"ok": True})
 
         self.reply({"error": "not found"}, status=404)

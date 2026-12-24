@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- Added loading spinners across Delays, Stats, Settings, station search, and scan/save actions, plus retryable error states.
+- Hardened backend for Home Assistant: restricted port 8099 to Supervisor Ingress (`172.30.32.2`), added single-flight scan lock, moved route processing outside the DB lock, added explicit transactions, POST size limits, and socket timeouts.
+- Fixed overnight train departure date in Vy claim links and DST elapsed-time math.
+- Fixed frontend race conditions on rapid filter/search clicks and concurrent route toggles.
+
 ## 0.3.1
 
 - Added optional 11-digit Norwegian bank account autofill in Settings (passed in the Vy form link, never in push notifications).

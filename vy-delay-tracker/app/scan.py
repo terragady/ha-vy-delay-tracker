@@ -88,7 +88,10 @@ def served_journeys(journeys, name_a, name_b):
 
 
 def minutes_between(later, earlier):
-    return int((whole_minutes(later) - whole_minutes(earlier)).total_seconds() // 60)
+    # Convert to UTC before subtracting so DST transitions measure elapsed time, not wall time.
+    later_utc = whole_minutes(later).astimezone(timezone.utc)
+    earlier_utc = whole_minutes(earlier).astimezone(timezone.utc)
+    return int((later_utc - earlier_utc).total_seconds() // 60)
 
 
 def find_qualifying(journeys, trip):
@@ -161,6 +164,18 @@ def find_qualifying(journeys, trip):
 
 
 def claim_url(claim, contact_name="", contact_email="", bank_account=""):
+    dep_date = claim["operating_date"]
+    if claim.get("dep_utc"):
+        try:
+            dep_date = (
+                datetime.strptime(claim["dep_utc"], "%Y-%m-%dT%H:%MZ")
+                .replace(tzinfo=timezone.utc)
+                .astimezone(OSLO)
+                .date()
+                .isoformat()
+            )
+        except ValueError:
+            pass
     params = {
         "step": "4",
         "ticketInputType": "MANUAL",
@@ -168,7 +183,7 @@ def claim_url(claim, contact_name="", contact_email="", bank_account=""):
         "manualJourneyInfo.departureStation.nsrCode": claim["from_nsr"],
         "manualJourneyInfo.arrivalStation.stationName": claim["to_name"],
         "manualJourneyInfo.arrivalStation.nsrCode": claim["to_nsr"],
-        "manualJourneyInfo.date": claim["operating_date"],
+        "manualJourneyInfo.date": dep_date,
         "manualJourneyInfo.time": claim["dep_local"],
         "departureList": f"{claim['line']}-{claim['dep_utc']}-{claim['final_stop']}",
         "complaintType": "DELAY_OR_CANCELLATION",

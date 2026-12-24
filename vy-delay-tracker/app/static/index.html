@@ -305,6 +305,25 @@
   .mini-stat .k { font-size: 12px; color: var(--muted); }
   .mini-stat .v { font-size: 18px; font-weight: 700; margin-top: 2px; }
   .table-wrap { overflow-x: auto; }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner {
+    display: inline-block;
+    width: 15px; height: 15px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.65s linear infinite;
+    vertical-align: -2px;
+  }
+  .spinner.lg { width: 22px; height: 22px; border-width: 2.5px; color: var(--vy); }
+  .loading-box {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    padding: 36px 16px; color: var(--muted); font-size: 14px;
+  }
+  .is-loading { opacity: 0.55; pointer-events: none; transition: opacity 0.12s; }
+  .btn-inline { display: inline-flex; align-items: center; gap: 7px; }
+  .suggestions .searching { padding: 9px 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -342,36 +361,41 @@
   </section>
 
   <section id="view-stats" class="hidden">
-    <div class="stats" id="stats-money"></div>
-    <div class="card" id="stats-cap-card"></div>
-    <div class="card">
-      <h2>Claim outcomes and delay highlights</h2>
-      <div class="outcome-grid" id="stats-outcomes"></div>
-      <div class="muted" id="stats-worst" style="margin-top: 12px;"></div>
-    </div>
-    <div class="grid-2" style="margin-bottom: 10px;">
-      <div class="card" style="margin-bottom: 0;">
-        <h2>By month</h2>
-        <div class="table-wrap" id="stats-months"></div>
+    <div id="stats-loader" class="card loading-box hidden"><span class="spinner lg"></span><span>Loading statistics...</span></div>
+    <div id="stats-content">
+      <div class="stats" id="stats-money"></div>
+      <div class="card" id="stats-cap-card"></div>
+      <div class="card">
+        <h2>Claim outcomes and delay highlights</h2>
+        <div class="outcome-grid" id="stats-outcomes"></div>
+        <div class="muted" id="stats-worst" style="margin-top: 12px;"></div>
       </div>
-      <div class="card" style="margin-bottom: 0;">
-        <h2>By week</h2>
-        <div class="table-wrap" id="stats-weeks"></div>
+      <div class="grid-2" style="margin-bottom: 10px;">
+        <div class="card" style="margin-bottom: 0;">
+          <h2>By month</h2>
+          <div class="table-wrap" id="stats-months"></div>
+        </div>
+        <div class="card" style="margin-bottom: 0;">
+          <h2>By week</h2>
+          <div class="table-wrap" id="stats-weeks"></div>
+        </div>
       </div>
-    </div>
-    <div class="grid-2">
-      <div class="card" style="margin-bottom: 0;">
-        <h2>By train line</h2>
-        <div class="table-wrap" id="stats-lines"></div>
-      </div>
-      <div class="card" style="margin-bottom: 0;">
-        <h2>By day of week</h2>
-        <div id="stats-weekdays"></div>
+      <div class="grid-2">
+        <div class="card" style="margin-bottom: 0;">
+          <h2>By train line</h2>
+          <div class="table-wrap" id="stats-lines"></div>
+        </div>
+        <div class="card" style="margin-bottom: 0;">
+          <h2>By day of week</h2>
+          <div id="stats-weekdays"></div>
+        </div>
       </div>
     </div>
   </section>
 
   <section id="view-settings" class="hidden">
+    <div id="settings-loader" class="card loading-box hidden"><span class="spinner lg"></span><span>Loading settings...</span></div>
+    <div id="settings-content">
     <div class="card">
       <h2>General settings</h2>
       <div class="grid-2">
@@ -450,6 +474,7 @@
         </div>
       </div>
     </div>
+    </div>
   </section>
 </div>
 <div class="toast" id="toast"></div>
@@ -525,17 +550,38 @@ function daysUntil(isoDate) {
   return Math.round((target - now) / 86400000);
 }
 
-async function api(url, body) {
+async function api(url, body, signal) {
   const opts = body !== undefined
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : {};
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }
+    : { signal };
   const res = await fetch(url, opts);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
 
+function loadingCard(text) {
+  return el("div", { className: "card loading-box" }, el("span", { className: "spinner lg" }), el("span", {}, text));
+}
+
+function errorCard(msg, onRetry) {
+  return el("div", { className: "card empty" },
+    el("div", { style: "margin-bottom: 10px;" }, `Could not load data: ${msg}`),
+    el("button", { className: "primary", onclick: onRetry }, "Retry"));
+}
+
+let claimsReqId = 0;
+let claimsAbort = null;
+
 async function loadClaims() {
+  const reqId = ++claimsReqId;
+  if (claimsAbort) claimsAbort.abort();
+  claimsAbort = new AbortController();
+
+  const list = document.getElementById("list");
+  if (!state.claimsData) list.replaceChildren(loadingCard("Loading delays..."));
+  else list.classList.add("is-loading");
+
   const q = new URLSearchParams({
     status: state.status,
     page: String(state.page),
@@ -543,24 +589,81 @@ async function loadClaims() {
   });
   if (state.line) q.set("line", state.line);
   if (state.station) q.set("station", state.station);
-  state.claimsData = await api(`api/claims?${q}`);
-  state.page = state.claimsData.page;
-  renderDelays();
+
+  try {
+    const data = await api(`api/claims?${q}`, undefined, claimsAbort.signal);
+    if (reqId !== claimsReqId) return;
+    state.claimsData = data;
+    state.page = data.page;
+    list.classList.remove("is-loading");
+    renderDelays();
+  } catch (err) {
+    if (err.name === "AbortError" || reqId !== claimsReqId) return;
+    list.classList.remove("is-loading");
+    showToast(err.message, true);
+    if (!state.claimsData) list.replaceChildren(errorCard(err.message, loadClaims));
+  }
 }
 
+let statsReqId = 0;
 async function loadStats() {
-  state.statsData = await api("api/stats");
-  renderStats();
+  const reqId = ++statsReqId;
+  const loader = document.getElementById("stats-loader");
+  const content = document.getElementById("stats-content");
+  if (!state.statsData) {
+    loader.classList.remove("hidden");
+    content.classList.add("hidden");
+  } else {
+    content.classList.add("is-loading");
+  }
+  try {
+    const data = await api("api/stats");
+    if (reqId !== statsReqId) return;
+    state.statsData = data;
+    loader.classList.add("hidden");
+    content.classList.remove("hidden", "is-loading");
+    renderStats();
+  } catch (err) {
+    if (reqId !== statsReqId) return;
+    loader.classList.add("hidden");
+    content.classList.remove("is-loading");
+    showToast(err.message, true);
+    if (!state.statsData) {
+      content.classList.remove("hidden");
+      document.getElementById("stats-money").replaceChildren(errorCard(err.message, loadStats));
+    }
+  }
 }
 
+let settingsReqId = 0;
 async function loadSettings() {
-  const data = await api("api/settings");
-  state.settings = data.settings;
-  state.notifyServices = data.notify_services || [];
-  renderSettings();
+  const reqId = ++settingsReqId;
+  const loader = document.getElementById("settings-loader");
+  const content = document.getElementById("settings-content");
+  if (!state.settings) {
+    loader.classList.remove("hidden");
+    content.classList.add("hidden");
+  } else {
+    content.classList.add("is-loading");
+  }
+  try {
+    const data = await api("api/settings");
+    if (reqId !== settingsReqId) return;
+    state.settings = data.settings;
+    state.notifyServices = data.notify_services || [];
+    loader.classList.add("hidden");
+    content.classList.remove("hidden", "is-loading");
+    renderSettings();
+  } catch (err) {
+    if (reqId !== settingsReqId) return;
+    loader.classList.add("hidden");
+    content.classList.remove("is-loading");
+    showToast(err.message, true);
+  }
 }
 
-async function saveClaim(claim, fields) {
+async function saveClaim(claim, fields, cardNode) {
+  if (cardNode) cardNode.classList.add("is-loading");
   try {
     await api(`api/claims/${claim.id}`, {
       status: claim.status,
@@ -571,19 +674,30 @@ async function saveClaim(claim, fields) {
     showToast("Claim saved");
     await loadClaims();
   } catch (err) {
+    if (cardNode) cardNode.classList.remove("is-loading");
     showToast(err.message, true);
   }
 }
 
-async function saveSettings(next, toastMsg = "Settings saved") {
-  try {
-    const res = await api("api/settings", next);
-    state.settings = res.settings;
-    renderSettings();
-    showToast(toastMsg);
-  } catch (err) {
-    showToast(err.message, true);
-  }
+let settingsSaveChain = Promise.resolve(true);
+function saveSettings(updater, toastMsg = "Settings saved", routesOnly = false) {
+  const run = async () => {
+    const next = typeof updater === "function" ? updater(state.settings) : updater;
+    try {
+      const res = await api("api/settings", next);
+      state.settings = res.settings;
+      if (routesOnly) renderRoutes();
+      else renderSettings();
+      showToast(toastMsg);
+      return true;
+    } catch (err) {
+      if (routesOnly) renderRoutes();
+      showToast(err.message, true);
+      return false;
+    }
+  };
+  settingsSaveChain = settingsSaveChain.then(run, run);
+  return settingsSaveChain;
 }
 
 function setView(view) {
@@ -696,6 +810,8 @@ function claimCard(claim) {
   const caseNumber = el("input", { className: "claim-id", placeholder: "Vy claim ID", value: claim.case_number });
   const paid = el("input", { className: "paid", placeholder: "Paid NOK", type: "number", step: "0.01", min: "0", value: claim.paid_nok ?? "" });
 
+  const cardEl = el("div", { className: "card claim" });
+
   const commit = (chosenStatus) => {
     let nextStatus = chosenStatus ?? status.value;
     const id = caseNumber.value.trim();
@@ -707,7 +823,7 @@ function claimCard(claim) {
         nextStatus = "submitted";
       }
     }
-    saveClaim(claim, { status: nextStatus, case_number: id, paid_nok: nextStatus === "no_compensation" ? null : amount });
+    saveClaim(claim, { status: nextStatus, case_number: id, paid_nok: nextStatus === "no_compensation" ? null : amount }, cardEl);
   };
 
   status.onchange = () => commit(status.value);
@@ -716,10 +832,10 @@ function claimCard(claim) {
   paid.onkeydown = onEnter;
 
   const quickToggle = claim.status === "ignored"
-    ? el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "unclaimed" }) }, "Restore")
-    : el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "ignored" }) }, "Ignore");
+    ? el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "unclaimed" }, cardEl) }, "Restore")
+    : el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "ignored" }, cardEl) }, "Ignore");
 
-  return el("div", { className: "card claim" },
+  cardEl.append(
     el("div", { className: "claim-top" },
       el("div", { className: "claim-left" },
         lineBadge(claim.line),
@@ -732,6 +848,7 @@ function claimCard(claim) {
       status, caseNumber, paid,
       el("button", { onclick: () => commit() }, "Save"),
       quickToggle));
+  return cardEl;
 }
 
 function miniStat(k, v) {
@@ -862,6 +979,12 @@ function renderSettings() {
   document.getElementById("s-email").value = s.contact_email || "";
   document.getElementById("s-bank").value = s.bank_account || "";
   updatePriceHint();
+  renderRoutes();
+}
+
+function renderRoutes() {
+  const s = state.settings;
+  if (!s) return;
 
   const activeCount = s.trips.filter((t) => t.enabled).length;
   document.getElementById("route-summary").textContent = `${s.trips.length} routes configured · ${activeCount} enabled for scanning`;
@@ -874,15 +997,22 @@ function renderSettings() {
             type: "checkbox",
             checked: trip.enabled,
             onchange: () => {
-              const trips = s.trips.map((t, i) => (i === idx ? { ...t, enabled: cb.checked } : t));
-              saveSettings({ ...s, trips }, cb.checked ? `Enabled ${trip.name}` : `Paused ${trip.name}`);
+              const enabled = cb.checked;
+              saveSettings(
+                (cur) => ({ ...cur, trips: cur.trips.map((t, i) => (i === idx ? { ...t, enabled } : t)) }),
+                enabled ? `Enabled ${trip.name}` : `Paused ${trip.name}`,
+                true,
+              );
             },
           });
           const removeBtn = el("button", {
             className: "danger-text",
             onclick: () => {
-              const trips = s.trips.filter((_, i) => i !== idx);
-              saveSettings({ ...s, trips }, `Removed ${trip.name}`);
+              saveSettings(
+                (cur) => ({ ...cur, trips: cur.trips.filter((_, i) => i !== idx) }),
+                `Removed ${trip.name}`,
+                true,
+              );
             },
           }, "Remove");
 
@@ -904,21 +1034,30 @@ function setupStationSearch(inputId, listId, nsrId, key) {
   const box = document.getElementById(listId);
   const nsrLabel = document.getElementById(nsrId);
   let timer;
+  let reqId = 0;
+  let abortCtrl = null;
 
   input.oninput = () => {
     state[key] = null;
     nsrLabel.textContent = "";
     const q = input.value.trim();
     clearTimeout(timer);
+    if (abortCtrl) abortCtrl.abort();
+    reqId++;
     if (q.length < 2) {
       box.classList.add("hidden");
       return;
     }
+    const myId = reqId;
+    box.replaceChildren(el("div", { className: "searching" }, el("span", { className: "spinner" }), el("span", {}, "Searching stations...")));
+    box.classList.remove("hidden");
     timer = setTimeout(async () => {
+      abortCtrl = new AbortController();
       try {
-        const res = await api(`api/stations?q=${encodeURIComponent(q)}`);
+        const res = await api(`api/stations?q=${encodeURIComponent(q)}`, undefined, abortCtrl.signal);
+        if (myId !== reqId) return;
         if (!res.stations.length) {
-          box.classList.add("hidden");
+          box.replaceChildren(el("div", { className: "searching" }, "No rail stations found"));
           return;
         }
         box.replaceChildren(
@@ -926,6 +1065,8 @@ function setupStationSearch(inputId, listId, nsrId, key) {
             el("button", {
               type: "button",
               onclick: () => {
+                reqId++;
+                if (abortCtrl) abortCtrl.abort();
                 state[key] = st;
                 input.value = st.name;
                 nsrLabel.textContent = st.nsr;
@@ -935,7 +1076,8 @@ function setupStationSearch(inputId, listId, nsrId, key) {
           )
         );
         box.classList.remove("hidden");
-      } catch {
+      } catch (err) {
+        if (err.name === "AbortError" || myId !== reqId) return;
         box.classList.add("hidden");
       }
     }, 220);
@@ -962,29 +1104,31 @@ document.getElementById("filter-clear").onclick = () => {
 
 document.getElementById("s-price").oninput = updatePriceHint;
 
-document.getElementById("save-general").onclick = () => {
-  const s = state.settings;
-  saveSettings({
-    ...s,
+document.getElementById("save-general").onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.replaceChildren(el("span", { className: "btn-inline" }, el("span", { className: "spinner" }), el("span", {}, "Saving...")));
+  await saveSettings((cur) => ({
+    ...cur,
     notify_service: document.getElementById("s-notify").value.trim(),
     scan_time: document.getElementById("s-scan-time").value || "08:00",
     pass_price: Number(document.getElementById("s-price").value) || 0,
     contact_name: document.getElementById("s-name").value.trim(),
     contact_email: document.getElementById("s-email").value.trim(),
     bank_account: document.getElementById("s-bank").value.trim(),
-  });
+  }));
+  btn.disabled = false;
+  btn.textContent = "Save settings";
 };
 
 document.getElementById("routes-all-on").onclick = () => {
-  const s = state.settings;
-  saveSettings({ ...s, trips: s.trips.map((t) => ({ ...t, enabled: true })) }, "All routes enabled");
+  saveSettings((cur) => ({ ...cur, trips: cur.trips.map((t) => ({ ...t, enabled: true })) }), "All routes enabled", true);
 };
 document.getElementById("routes-all-off").onclick = () => {
-  const s = state.settings;
-  saveSettings({ ...s, trips: s.trips.map((t) => ({ ...t, enabled: false })) }, "All routes paused");
+  saveSettings((cur) => ({ ...cur, trips: cur.trips.map((t) => ({ ...t, enabled: false })) }), "All routes paused", true);
 };
 
-document.getElementById("add-route-btn").onclick = async () => {
+document.getElementById("add-route-btn").onclick = async (e) => {
   const from = state.addFrom;
   const to = state.addTo;
   const lines = document.getElementById("add-lines").value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -1014,23 +1158,36 @@ document.getElementById("add-route-btn").onclick = async () => {
     });
   }
 
-  await saveSettings({ ...state.settings, trips: [...state.settings.trips, ...additions] }, both ? "Added both directions" : "Route added");
-  state.addFrom = null;
-  state.addTo = null;
-  document.getElementById("add-from").value = "";
-  document.getElementById("add-to").value = "";
-  document.getElementById("add-lines").value = "";
-  document.getElementById("add-from-nsr").textContent = "";
-  document.getElementById("add-to-nsr").textContent = "";
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.replaceChildren(el("span", { className: "btn-inline" }, el("span", { className: "spinner" }), el("span", {}, "Adding...")));
+  const ok = await saveSettings(
+    (cur) => ({ ...cur, trips: [...cur.trips, ...additions] }),
+    both ? "Added both directions" : "Route added",
+    true,
+  );
+  btn.disabled = false;
+  btn.textContent = "Add route";
+
+  if (ok) {
+    state.addFrom = null;
+    state.addTo = null;
+    document.getElementById("add-from").value = "";
+    document.getElementById("add-to").value = "";
+    document.getElementById("add-lines").value = "";
+    document.getElementById("add-from-nsr").textContent = "";
+    document.getElementById("add-to-nsr").textContent = "";
+  }
 };
 
 document.getElementById("scan").onclick = async (event) => {
-  const btn = event.target;
+  const btn = event.currentTarget;
   btn.disabled = true;
-  btn.textContent = "Scanning...";
+  btn.replaceChildren(el("span", { className: "btn-inline" }, el("span", { className: "spinner" }), el("span", {}, "Scanning...")));
   try {
-    await api("api/scan", {});
-    showToast("Scan complete");
+    const res = await api("api/scan", {});
+    const msg = res.added > 0 ? `Scan complete: ${res.added} new delay${res.added === 1 ? "" : "s"}` : "Scan complete: no new delays";
+    showToast(msg);
     if (state.view === "delays") await loadClaims();
     else if (state.view === "stats") await loadStats();
   } catch (err) {
