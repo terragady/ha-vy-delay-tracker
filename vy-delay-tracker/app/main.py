@@ -348,6 +348,148 @@ def query_claims(params):
     }
 
 
+def compute_stats():
+    settings = get_settings()
+    with db_lock:
+        rows = db.execute("SELECT * FROM claims ORDER BY operating_date DESC, dep_local DESC").fetchall()
+
+    today = datetime.now(scan.OSLO).date()
+    cur_month = today.strftime("%Y-%m")
+    cur_week = today.isocalendar()[:2]
+    cutoff_30 = (today - timedelta(days=29)).isoformat()
+
+    counts = {s: 0 for s in STATUSES}
+    total_paid = this_month_nok = this_week_nok = last_30_nok = 0.0
+    cancelled = delayed = 0
+    delay_vals = []
+    worst = None
+    months, weeks, lines = {}, {}, {}
+    weekdays = [0] * 7
+
+    for r in rows:
+        st = r["status"]
+        if st in counts:
+            counts[st] += 1
+        d = date.fromisoformat(r["operating_date"])
+        weekdays[d.weekday()] += 1
+        if r["kind"] == "cancelled":
+            cancelled += 1
+        else:
+            delayed += 1
+
+        dm = r["delay_minutes"]
+        if dm is not None:
+            delay_vals.append(dm)
+            if worst is None or dm > worst["minutes"]:
+                worst = {
+                    "minutes": dm,
+                    "line": r["line"],
+                    "from_name": r["from_name"],
+                    "to_name": r["to_name"],
+                    "date": r["operating_date"],
+                    "dep_local": r["dep_local"],
+                    "kind": r["kind"],
+                }
+
+        paid_amt = float(r["paid_nok"]) if st == "paid" and r["paid_nok"] is not None else 0.0
+        if st == "paid":
+            total_paid += paid_amt
+            if r["operating_date"].startswith(cur_month):
+                this_month_nok += paid_amt
+            if d.isocalendar()[:2] == cur_week:
+                this_week_nok += paid_amt
+            if r["operating_date"] >= cutoff_30:
+                last_30_nok += paid_amt
+
+        m_key = r["operating_date"][:7]
+        m = months.setdefault(m_key, {"month": m_key, "total": 0, "paid_count": 0, "rejected_count": 0, "submitted_count": 0, "paid_nok": 0.0})
+        m["total"] += 1
+        if st == "paid":
+            m["paid_count"] += 1
+            m["paid_nok"] += paid_amt
+        elif st == "no_compensation":
+            m["rejected_count"] += 1
+        elif st == "submitted":
+            m["submitted_count"] += 1
+
+        iso_y, iso_w, _ = d.isocalendar()
+        w_key = f"{iso_y}-W{iso_w:02d}"
+        mon = d - timedelta(days=d.weekday())
+        sun = mon + timedelta(days=6)
+        w = weeks.setdefault(
+            w_key,
+            {
+                "week": w_key,
+                "range": f"{mon.strftime('%d %b')} - {sun.strftime('%d %b')}",
+                "total": 0,
+                "paid_count": 0,
+                "rejected_count": 0,
+                "paid_nok": 0.0,
+            },
+        )
+        w["total"] += 1
+        if st == "paid":
+            w["paid_count"] += 1
+            w["paid_nok"] += paid_amt
+        elif st == "no_compensation":
+            w["rejected_count"] += 1
+
+        ln = lines.setdefault(
+            r["line"] or "?",
+            {"line": r["line"] or "?", "total": 0, "cancelled": 0, "delayed": 0, "delays": [], "paid_count": 0, "rejected_count": 0, "paid_nok": 0.0},
+        )
+        ln["total"] += 1
+        ln["cancelled" if r["kind"] == "cancelled" else "delayed"] += 1
+        if dm is not None:
+            ln["delays"].append(dm)
+        if st == "paid":
+            ln["paid_count"] += 1
+            ln["paid_nok"] += paid_amt
+        elif st == "no_compensation":
+            ln["rejected_count"] += 1
+
+    decided = counts["paid"] + counts["no_compensation"]
+    price = settings["pass_price"]
+    by_month = sorted(months.values(), key=lambda x: x["month"], reverse=True)[:12]
+    for m in by_month:
+        m["paid_nok"] = round(m["paid_nok"], 2)
+    by_week = sorted(weeks.values(), key=lambda x: x["week"], reverse=True)[:12]
+    for w in by_week:
+        w["paid_nok"] = round(w["paid_nok"], 2)
+    by_line = []
+    for ln in sorted(lines.values(), key=lambda x: (-x["total"], x["line"])):
+        ds = ln.pop("delays")
+        ln["avg_delay"] = round(sum(ds) / len(ds)) if ds else None
+        ln["max_delay"] = max(ds) if ds else None
+        ln["paid_nok"] = round(ln["paid_nok"], 2)
+        by_line.append(ln)
+
+    day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    return {
+        "totals": {
+            "all": len(rows),
+            **counts,
+            "cancelled": cancelled,
+            "delayed": delayed,
+            "total_paid_nok": round(total_paid, 2),
+            "this_month_nok": round(this_month_nok, 2),
+            "this_week_nok": round(this_week_nok, 2),
+            "last_30_days_nok": round(last_30_nok, 2),
+            "avg_payout_nok": round(total_paid / counts["paid"], 2) if counts["paid"] else 0.0,
+            "approval_rate": round(counts["paid"] / decided * 100, 1) if decided else None,
+            "avg_delay_minutes": round(sum(delay_vals) / len(delay_vals)) if delay_vals else None,
+            "worst_delay": worst,
+            "pass_price": price,
+            "per_claim": round(price / 60, 2),
+            "cap_per_30_days": round(price / 2, 2),
+        },
+        "by_month": by_month,
+        "by_week": by_week,
+        "by_line": by_line,
+        "by_weekday": [{"day": day_names[i], "count": weekdays[i]} for i in range(7)],
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, body, content_type="application/json", status=200):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -365,6 +507,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply((STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/claims":
             self.reply(query_claims(params))
+        elif path == "/api/stats":
+            self.reply(compute_stats())
         elif path == "/api/settings":
             self.reply({"settings": get_settings(), "notify_services": list_notify_services()})
         elif path == "/api/stations":

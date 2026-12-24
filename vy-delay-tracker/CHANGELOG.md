@@ -1,0 +1,26 @@
+# Changelog
+
+## 0.3.0
+
+- Added custom app icon and logo.
+- Added one-click Ignore / Restore button on every delay card.
+- Added Stats tab with total, monthly, and weekly payouts, 30-day pass cap progress, Vy approval/rejection counts, per-line stats, worst delay, and delays by day of week.
+- Added repository documentation, DOCS.md, and MIT license.
+
+## 0.2.0
+
+- Added in-app Settings tab with auto-discovered HA notify services and instant save (no restart needed).
+- Added route manager with enable/disable checkboxes and live Entur station autocomplete.
+- Added color-coded train line tags, line and station filters, summary stats bar, and pagination.
+
+## 0.1.2
+
+- Included `ticketInputType=MANUAL` in Vy claim URLs so Vy automatically loads the departure list and pre-selects the train.
+
+## 0.1.1
+
+- Fixed `SUPERVISOR_TOKEN` lookup under s6-overlay and capped push notification preview lines.
+
+## 0.1.0
+
+- Initial release.

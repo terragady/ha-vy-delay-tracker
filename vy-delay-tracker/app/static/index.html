@@ -280,6 +280,31 @@
   .toast.show { opacity: 1; transform: translateY(0); }
   .toast.err { background: var(--danger); color: #fff; }
   .hidden { display: none !important; }
+
+  .progress-track {
+    height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 8px;
+  }
+  .progress-fill {
+    height: 100%; border-radius: 999px; background: var(--vy); transition: width 0.25s;
+  }
+  table.stats-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.stats-table th {
+    text-align: left; color: var(--muted); font-weight: 600; font-size: 12px;
+    padding: 6px 8px; border-bottom: 1px solid var(--border);
+  }
+  table.stats-table td {
+    padding: 8px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums;
+  }
+  table.stats-table tr:last-child td { border-bottom: none; }
+  table.stats-table th.num, table.stats-table td.num { text-align: right; }
+  .bar-row { display: grid; grid-template-columns: 38px 1fr 34px; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .bar-track { height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--vy); }
+  .outcome-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .mini-stat { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .mini-stat .k { font-size: 12px; color: var(--muted); }
+  .mini-stat .v { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .table-wrap { overflow-x: auto; }
 </style>
 </head>
 <body>
@@ -295,6 +320,7 @@
     <div class="header-right">
       <div class="nav">
         <button id="nav-delays" class="active">Delays</button>
+        <button id="nav-stats">Stats</button>
         <button id="nav-settings">Settings</button>
       </div>
       <button id="scan" class="primary">Scan now</button>
@@ -313,6 +339,36 @@
     </div>
     <div id="list"></div>
     <div class="pager hidden" id="pager"></div>
+  </section>
+
+  <section id="view-stats" class="hidden">
+    <div class="stats" id="stats-money"></div>
+    <div class="card" id="stats-cap-card"></div>
+    <div class="card">
+      <h2>Claim outcomes and delay highlights</h2>
+      <div class="outcome-grid" id="stats-outcomes"></div>
+      <div class="muted" id="stats-worst" style="margin-top: 12px;"></div>
+    </div>
+    <div class="grid-2" style="margin-bottom: 10px;">
+      <div class="card" style="margin-bottom: 0;">
+        <h2>By month</h2>
+        <div class="table-wrap" id="stats-months"></div>
+      </div>
+      <div class="card" style="margin-bottom: 0;">
+        <h2>By week</h2>
+        <div class="table-wrap" id="stats-weeks"></div>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card" style="margin-bottom: 0;">
+        <h2>By train line</h2>
+        <div class="table-wrap" id="stats-lines"></div>
+      </div>
+      <div class="card" style="margin-bottom: 0;">
+        <h2>By day of week</h2>
+        <div id="stats-weekdays"></div>
+      </div>
+    </div>
   </section>
 
   <section id="view-settings" class="hidden">
@@ -425,6 +481,7 @@ const state = {
   page: 1,
   pageSize: 20,
   claimsData: null,
+  statsData: null,
   settings: null,
   notifyServices: [],
   addFrom: null,
@@ -486,6 +543,11 @@ async function loadClaims() {
   renderDelays();
 }
 
+async function loadStats() {
+  state.statsData = await api("api/stats");
+  renderStats();
+}
+
 async function loadSettings() {
   const data = await api("api/settings");
   state.settings = data.settings;
@@ -522,10 +584,13 @@ async function saveSettings(next, toastMsg = "Settings saved") {
 function setView(view) {
   state.view = view;
   document.getElementById("nav-delays").classList.toggle("active", view === "delays");
+  document.getElementById("nav-stats").classList.toggle("active", view === "stats");
   document.getElementById("nav-settings").classList.toggle("active", view === "settings");
   document.getElementById("view-delays").classList.toggle("hidden", view !== "delays");
+  document.getElementById("view-stats").classList.toggle("hidden", view !== "stats");
   document.getElementById("view-settings").classList.toggle("hidden", view !== "settings");
   if (view === "settings") loadSettings();
+  else if (view === "stats") loadStats();
   else loadClaims();
 }
 
@@ -645,6 +710,10 @@ function claimCard(claim) {
   caseNumber.onkeydown = onEnter;
   paid.onkeydown = onEnter;
 
+  const quickToggle = claim.status === "ignored"
+    ? el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "unclaimed" }) }, "Restore")
+    : el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "ignored" }) }, "Ignore");
+
   return el("div", { className: "card claim" },
     el("div", { className: "claim-top" },
       el("div", { className: "claim-left" },
@@ -656,7 +725,115 @@ function claimCard(claim) {
     el("div", { className: "actions" },
       el("a", { className: "btn-primary", href: claim.claim_url, target: "_blank", rel: "noopener" }, "Open Vy form"),
       status, caseNumber, paid,
-      el("button", { onclick: () => commit() }, "Save")));
+      el("button", { onclick: () => commit() }, "Save"),
+      quickToggle));
+}
+
+function miniStat(k, v) {
+  return el("div", { className: "mini-stat" }, el("div", { className: "k" }, k), el("div", { className: "v" }, v));
+}
+
+function renderStats() {
+  const s = state.statsData;
+  if (!s) return;
+  const t = s.totals;
+
+  document.getElementById("stats-money").replaceChildren(
+    statCard("Total paid", `${t.total_paid_nok} NOK`, `${t.paid} paid claim${t.paid === 1 ? "" : "s"}`),
+    statCard("This month", `${t.this_month_nok} NOK`, "Current calendar month"),
+    statCard("This week", `${t.this_week_nok} NOK`, "Current ISO week"),
+    statCard("Avg payout", `${t.avg_payout_nok} NOK`, t.per_claim ? `Expected ~${t.per_claim} NOK` : "Per paid claim"),
+  );
+
+  const capCard = document.getElementById("stats-cap-card");
+  if (t.cap_per_30_days > 0) {
+    capCard.classList.remove("hidden");
+    const pct = Math.min(100, Math.round((t.last_30_days_nok / t.cap_per_30_days) * 100));
+    const fill = el("div", { className: "progress-fill" });
+    fill.style.width = `${pct}%`;
+    capCard.replaceChildren(
+      el("div", { className: "claim-top" },
+        el("span", { style: "font-weight: 650;" }, "30-day compensation cap (50% of pass price)"),
+        el("span", { className: "muted" }, `${t.last_30_days_nok} / ${t.cap_per_30_days} NOK (${pct}%)`)),
+      el("div", { className: "progress-track" }, fill));
+  } else {
+    capCard.classList.add("hidden");
+  }
+
+  document.getElementById("stats-outcomes").replaceChildren(
+    miniStat("Approval rate", t.approval_rate != null ? `${t.approval_rate}%` : "N/A"),
+    miniStat("Paid", String(t.paid)),
+    miniStat("Rejected by Vy", String(t.no_compensation)),
+    miniStat("Pending (Submitted)", String(t.submitted)),
+    miniStat("Unclaimed", String(t.unclaimed)),
+    miniStat("Ignored", String(t.ignored)),
+    miniStat("Cancelled vs Delayed", `${t.cancelled} / ${t.delayed}`),
+    miniStat("Avg delay", t.avg_delay_minutes != null ? `+${t.avg_delay_minutes} min` : "N/A"),
+  );
+
+  const w = t.worst_delay;
+  document.getElementById("stats-worst").textContent = w
+    ? `Worst recorded delay: +${w.minutes} min on ${w.line} (${w.from_name} → ${w.to_name}, ${w.date} ${w.dep_local}, ${w.kind})`
+    : "No delays recorded yet.";
+
+  const makeTable = (headers, rows, emptyText) => {
+    if (!rows.length) return el("div", { className: "empty" }, emptyText);
+    return el("table", { className: "stats-table" },
+      el("thead", {}, el("tr", {}, ...headers.map(([label, isNum]) => el("th", { className: isNum ? "num" : "" }, label)))),
+      el("tbody", {}, ...rows));
+  };
+
+  document.getElementById("stats-months").replaceChildren(
+    makeTable(
+      [["Month", false], ["Delays", true], ["Paid", true], ["Rejected", true], ["NOK", true]],
+      s.by_month.map((m) => el("tr", {},
+        el("td", {}, m.month),
+        el("td", { className: "num" }, String(m.total)),
+        el("td", { className: "num" }, String(m.paid_count)),
+        el("td", { className: "num" }, String(m.rejected_count)),
+        el("td", { className: "num", style: "font-weight: 600;" }, `${m.paid_nok}`))),
+      "No monthly data yet."
+    )
+  );
+
+  document.getElementById("stats-weeks").replaceChildren(
+    makeTable(
+      [["Week", false], ["Delays", true], ["Paid", true], ["Rejected", true], ["NOK", true]],
+      s.by_week.map((wk) => el("tr", {},
+        el("td", {}, el("div", {}, wk.week), el("div", { className: "muted", style: "font-size: 11px;" }, wk.range)),
+        el("td", { className: "num" }, String(wk.total)),
+        el("td", { className: "num" }, String(wk.paid_count)),
+        el("td", { className: "num" }, String(wk.rejected_count)),
+        el("td", { className: "num", style: "font-weight: 600;" }, `${wk.paid_nok}`))),
+      "No weekly data yet."
+    )
+  );
+
+  document.getElementById("stats-lines").replaceChildren(
+    makeTable(
+      [["Line", false], ["Total", true], ["Canc.", true], ["Avg", true], ["Max", true], ["NOK", true]],
+      s.by_line.map((ln) => el("tr", {},
+        el("td", {}, lineBadge(ln.line)),
+        el("td", { className: "num" }, String(ln.total)),
+        el("td", { className: "num" }, String(ln.cancelled)),
+        el("td", { className: "num" }, ln.avg_delay != null ? `+${ln.avg_delay}m` : "-"),
+        el("td", { className: "num" }, ln.max_delay != null ? `+${ln.max_delay}m` : "-"),
+        el("td", { className: "num", style: "font-weight: 600;" }, `${ln.paid_nok}`))),
+      "No line data yet."
+    )
+  );
+
+  const maxDay = Math.max(1, ...s.by_weekday.map((d) => d.count));
+  document.getElementById("stats-weekdays").replaceChildren(
+    ...s.by_weekday.map((d) => {
+      const fill = el("div", { className: "bar-fill" });
+      fill.style.width = `${Math.round((d.count / maxDay) * 100)}%`;
+      return el("div", { className: "bar-row" },
+        el("span", { className: "muted" }, d.day),
+        el("div", { className: "bar-track" }, fill),
+        el("span", { style: "text-align: right; font-variant-numeric: tabular-nums; font-weight: 600;" }, String(d.count)));
+    })
+  );
 }
 
 function updatePriceHint() {
@@ -764,6 +941,7 @@ function setupStationSearch(inputId, listId, nsrId, key) {
 }
 
 document.getElementById("nav-delays").onclick = () => setView("delays");
+document.getElementById("nav-stats").onclick = () => setView("stats");
 document.getElementById("nav-settings").onclick = () => setView("settings");
 
 document.getElementById("filter-line").onchange = (e) => {
@@ -847,6 +1025,7 @@ document.getElementById("scan").onclick = async (event) => {
     await api("api/scan", {});
     showToast("Scan complete");
     if (state.view === "delays") await loadClaims();
+    else if (state.view === "stats") await loadStats();
   } catch (err) {
     showToast(err.message, true);
   } finally {
