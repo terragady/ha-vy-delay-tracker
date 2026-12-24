@@ -324,6 +324,12 @@
   .is-loading { opacity: 0.55; pointer-events: none; transition: opacity 0.12s; }
   .btn-inline { display: inline-flex; align-items: center; gap: 7px; }
   .suggestions .searching { padding: 9px 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .line-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; min-height: 24px; }
+  .line-chip {
+    padding: 3px 9px; border-radius: 7px; font-size: 12px; font-weight: 700;
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+  }
+  .line-chip.picked { color: #fff; border-color: transparent; }
 </style>
 </head>
 <body>
@@ -461,8 +467,9 @@
             <div class="suggestions hidden" id="add-to-list"></div>
           </div>
           <div class="field">
-            <label for="add-lines">Train lines (comma-separated)</label>
-            <input id="add-lines" placeholder="e.g. R13, R13x">
+            <label for="add-lines">Train lines (optional)</label>
+            <input id="add-lines" placeholder="Leave blank for all Vy lines">
+            <div class="line-chips" id="line-suggestions"></div>
           </div>
         </div>
         <div class="actions">
@@ -516,6 +523,7 @@ const state = {
   notifyServices: [],
   addFrom: null,
   addTo: null,
+  suggestedLines: [],
 };
 
 const el = (tag, props = {}, ...children) => {
@@ -1022,11 +1030,81 @@ function renderRoutes() {
               el("div", {},
                 el("div", { style: "font-weight: 600;" }, `${trip.from_name} → ${trip.to_name}`),
                 el("div", { className: "nsr-sub" }, `${trip.from_nsr} → ${trip.to_nsr}`)),
-              ...trip.lines.map(lineBadge)),
+              ...(trip.lines.length ? trip.lines.map(lineBadge) : [el("span", { className: "pill none" }, "All Vy lines")])),
             removeBtn);
         })
       : [el("div", { className: "empty" }, "No routes configured yet. Add one below.")])
   );
+}
+
+function parsedAddLines() {
+  return document.getElementById("add-lines").value.split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+function renderLineSuggestions(statusText = "") {
+  const box = document.getElementById("line-suggestions");
+  if (statusText === "loading") {
+    box.replaceChildren(el("span", { className: "spinner" }), el("span", { className: "muted" }, "Finding Vy lines..."));
+    return;
+  }
+  if (statusText) {
+    box.replaceChildren(el("span", { className: "muted" }, statusText));
+    return;
+  }
+  if (!state.addFrom || !state.addTo) {
+    box.replaceChildren();
+    return;
+  }
+  if (!state.suggestedLines.length) {
+    box.replaceChildren(el("span", { className: "pill warn" }, "No direct Vy rail lines found between these stations"));
+    return;
+  }
+  const chosen = new Set(parsedAddLines().map((l) => l.toLowerCase()));
+  box.replaceChildren(
+    el("span", { className: "muted" }, "Vy lines (click to limit, blank = all):"),
+    ...state.suggestedLines.map((line) => {
+      const picked = chosen.has(line.toLowerCase());
+      const btn = el("button", {
+        type: "button",
+        className: "line-chip" + (picked ? " picked" : ""),
+        onclick: () => {
+          const cur = parsedAddLines();
+          const idx = cur.findIndex((x) => x.toLowerCase() === line.toLowerCase());
+          if (idx >= 0) cur.splice(idx, 1);
+          else cur.push(line);
+          document.getElementById("add-lines").value = cur.join(", ");
+          renderLineSuggestions();
+        },
+      }, line);
+      if (picked) btn.style.background = lineColor(line);
+      return btn;
+    })
+  );
+}
+
+let linesReqId = 0;
+let linesAbort = null;
+async function refreshSuggestedLines() {
+  linesReqId++;
+  if (linesAbort) linesAbort.abort();
+  state.suggestedLines = [];
+  if (!state.addFrom || !state.addTo || state.addFrom.nsr === state.addTo.nsr) {
+    renderLineSuggestions();
+    return;
+  }
+  const myId = linesReqId;
+  linesAbort = new AbortController();
+  renderLineSuggestions("loading");
+  try {
+    const q = new URLSearchParams({ from: state.addFrom.nsr, to: state.addTo.nsr });
+    const res = await api(`api/lines?${q}`, undefined, linesAbort.signal);
+    if (myId !== linesReqId) return;
+    state.suggestedLines = res.lines || [];
+    renderLineSuggestions();
+  } catch (err) {
+    if (err.name === "AbortError" || myId !== linesReqId) return;
+    renderLineSuggestions("Could not look up lines (leave blank for all)");
+  }
 }
 
 function setupStationSearch(inputId, listId, nsrId, key) {
@@ -1040,6 +1118,7 @@ function setupStationSearch(inputId, listId, nsrId, key) {
   input.oninput = () => {
     state[key] = null;
     nsrLabel.textContent = "";
+    refreshSuggestedLines();
     const q = input.value.trim();
     clearTimeout(timer);
     if (abortCtrl) abortCtrl.abort();
@@ -1071,6 +1150,7 @@ function setupStationSearch(inputId, listId, nsrId, key) {
                 input.value = st.name;
                 nsrLabel.textContent = st.nsr;
                 box.classList.add("hidden");
+                refreshSuggestedLines();
               },
             }, el("span", {}, st.label), el("span", { className: "nsr-sub" }, st.nsr))
           )
@@ -1128,13 +1208,14 @@ document.getElementById("routes-all-off").onclick = () => {
   saveSettings((cur) => ({ ...cur, trips: cur.trips.map((t) => ({ ...t, enabled: false })) }), "All routes paused", true);
 };
 
+document.getElementById("add-lines").oninput = () => renderLineSuggestions();
+
 document.getElementById("add-route-btn").onclick = async (e) => {
   const from = state.addFrom;
   const to = state.addTo;
-  const lines = document.getElementById("add-lines").value.split(",").map((x) => x.trim()).filter(Boolean);
+  const lines = parsedAddLines();
   if (!from || !to) return showToast("Pick both stations from the dropdown list", true);
   if (from.nsr === to.nsr) return showToast("From and To stations must be different", true);
-  if (!lines.length) return showToast("Enter at least one train line (e.g. R13)", true);
 
   const both = document.getElementById("add-both").checked;
   const additions = [{
@@ -1172,11 +1253,13 @@ document.getElementById("add-route-btn").onclick = async (e) => {
   if (ok) {
     state.addFrom = null;
     state.addTo = null;
+    state.suggestedLines = [];
     document.getElementById("add-from").value = "";
     document.getElementById("add-to").value = "";
     document.getElementById("add-lines").value = "";
     document.getElementById("add-from-nsr").textContent = "";
     document.getElementById("add-to-nsr").textContent = "";
+    renderLineSuggestions();
   }
 };
 

@@ -11,8 +11,15 @@ from zoneinfo import ZoneInfo
 OSLO = ZoneInfo("Europe/Oslo")
 FILE_URL = "https://storage.googleapis.com/siri_et_files_data-entur-no/siri-et/daily/{date}/VYG/000000000000.csv.gz"
 GEOCODER_URL = "https://api.entur.io/geocoder/v1/autocomplete"
+JOURNEY_PLANNER_URL = "https://api.entur.io/journey-planner/v3/graphql"
 CLAIM_FORM = "https://www.vy.no/kundeservice/skjema/prisavslag-og-erstatning"
 MIN_DELAY_MINUTES = 30
+LINES_QUERY = """
+query($from: String!, $to: String!) {
+  a: stopPlace(id: $from) { quays { lines { id publicCode transportMode } } }
+  b: stopPlace(id: $to) { quays { lines { id publicCode transportMode } } }
+}
+"""
 
 
 def search_stations(query):
@@ -31,6 +38,34 @@ def search_stations(query):
         if nsr.startswith("NSR:StopPlace:") and label:
             results.append({"name": label.removesuffix(" stasjon"), "label": label, "nsr": nsr})
     return results
+
+
+def find_lines(from_nsr, to_nsr):
+    """Returns sorted Vy rail line publicCodes serving both StopPlaces."""
+    if not (from_nsr.startswith("NSR:StopPlace:") and to_nsr.startswith("NSR:StopPlace:")):
+        return []
+    body = json.dumps({"query": LINES_QUERY, "variables": {"from": from_nsr, "to": to_nsr}}).encode()
+    req = urllib.request.Request(
+        JOURNEY_PLANNER_URL,
+        body,
+        {"Content-Type": "application/json", "ET-Client-Name": "ha-vy-delay-tracker"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read()).get("data") or {}
+
+    def vy_lines(stop_place):
+        found = {}
+        for quay in (stop_place or {}).get("quays") or []:
+            for line in quay.get("lines") or []:
+                line_id = line.get("id") or ""
+                code = (line.get("publicCode") or "").strip()
+                if line.get("transportMode") == "rail" and line_id.startswith("VYG:") and code:
+                    found[line_id] = code
+        return found
+
+    lines_a = vy_lines(data.get("a"))
+    lines_b = vy_lines(data.get("b"))
+    return sorted({lines_a[k] for k in lines_a.keys() & lines_b.keys()})
 
 
 def fetch_day(day):
@@ -98,7 +133,7 @@ def find_qualifying(journeys, trip):
     """Journeys on the trip that arrived more than 30 minutes late, or were cancelled and
     whose replacement (next running train from A to B) arrived more than 30 minutes late."""
     name_a, name_b = norm(trip["from_name"]), norm(trip["to_name"])
-    lines = {line.casefold() for line in trip["lines"]}
+    lines = {line.casefold() for line in trip.get("lines", []) if line}
     served = served_journeys(journeys, name_a, name_b)
     replacements = sorted(
         (s for s in served if not is_cancelled(*s)),
@@ -108,7 +143,7 @@ def find_qualifying(journeys, trip):
     found = []
     for calls, call_a, call_b in served:
         line = calls[0]["lineRef"].split(":")[-1]
-        if line.casefold() not in lines:
+        if lines and line.casefold() not in lines:
             continue
         aimed_dep = local_time(call_a["aimedDepartureTime"])
         aimed_arr = local_time(call_b["aimedArrivalTime"])

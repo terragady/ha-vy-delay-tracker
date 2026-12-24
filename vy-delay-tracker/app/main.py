@@ -117,7 +117,7 @@ def validate_settings(payload):
     trips = []
     for raw in payload.get("trips", []):
         trip = normalize_trip(raw)
-        if not (trip["from_name"] and trip["from_nsr"] and trip["to_name"] and trip["to_nsr"] and trip["lines"]):
+        if not (trip["from_name"] and trip["from_nsr"] and trip["to_name"] and trip["to_nsr"]):
             raise ValueError(f"Incomplete route: {trip['name'] or 'unnamed'}")
         trips.append(trip)
 
@@ -556,6 +556,13 @@ class Handler(BaseHTTPRequestHandler):
             q = params.get("q", [""])[0]
             try:
                 self.reply({"stations": scan.search_stations(q)})
+            except Exception as err:
+                self.reply({"error": str(err)}, status=502)
+        elif path == "/api/lines":
+            from_nsr = params.get("from", [""])[0].strip()
+            to_nsr = params.get("to", [""])[0].strip()
+            try:
+                self.reply({"lines": scan.find_lines(from_nsr, to_nsr)})
             except Exception as err:
                 self.reply({"error": str(err)}, status=502)
         else:

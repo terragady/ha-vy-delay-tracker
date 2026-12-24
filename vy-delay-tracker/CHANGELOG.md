@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- Auto-suggests direct Vy train lines from Entur when adding a route (clickable line chips).
+- Leaving train lines blank now tracks all Vy lines between the chosen stations.
+
 ## 0.3.2
 
 - Added loading spinners across Delays, Stats, Settings, station search, and scan/save actions, plus retryable error states.
