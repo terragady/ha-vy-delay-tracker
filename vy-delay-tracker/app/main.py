@@ -1,5 +1,7 @@
 import json
+import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -7,15 +9,16 @@ import urllib.request
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import scan
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC_DIR = Path(__file__).parent / "static"
-OPTIONS = json.loads((DATA_DIR / "options.json").read_text())
 STATUSES = ("unclaimed", "submitted", "paid", "no_compensation", "ignored")
 LOOKBACK_DAYS = 3
 RETRY_SECONDS = 1800
+TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _ingress_url = None
 
 db = sqlite3.connect(DATA_DIR / "claims.db", check_same_thread=False)
@@ -40,7 +43,8 @@ db.executescript(
 
 
 def get_meta(key):
-    row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    with db_lock:
+        row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else None
 
 
@@ -48,6 +52,74 @@ def set_meta(key, value):
     with db_lock:
         db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
         db.commit()
+
+
+def normalize_trip(trip):
+    lines = [str(x).strip() for x in trip.get("lines", []) if str(x).strip()]
+    from_name = str(trip.get("from_name", "")).strip()
+    to_name = str(trip.get("to_name", "")).strip()
+    name = str(trip.get("name", "")).strip() or f"{from_name} to {to_name}"
+    return {
+        "name": name,
+        "from_name": from_name,
+        "from_nsr": str(trip.get("from_nsr", "")).strip(),
+        "to_name": to_name,
+        "to_nsr": str(trip.get("to_nsr", "")).strip(),
+        "lines": lines,
+        "enabled": bool(trip.get("enabled", True)),
+    }
+
+
+def load_options_file():
+    path = DATA_DIR / "options.json"
+    raw = json.loads(path.read_text()) if path.exists() else {}
+    return {
+        "notify_service": str(raw.get("notify_service") or "").strip(),
+        "scan_time": str(raw.get("scan_time") or "08:00").strip(),
+        "pass_price": int(raw.get("pass_price") or 0),
+        "contact_name": str(raw.get("contact_name") or "").strip(),
+        "contact_email": str(raw.get("contact_email") or "").strip(),
+        "trips": [normalize_trip(t) for t in raw.get("trips", [])],
+    }
+
+
+def get_settings():
+    saved = get_meta("settings")
+    if saved:
+        data = json.loads(saved)
+        data["trips"] = [normalize_trip(t) for t in data.get("trips", [])]
+        return data
+    seeded = load_options_file()
+    set_meta("settings", json.dumps(seeded))
+    return seeded
+
+
+def validate_settings(payload):
+    scan_time = str(payload.get("scan_time") or "08:00").strip()
+    if not TIME_RE.match(scan_time):
+        raise ValueError("scan_time must be HH:MM")
+    try:
+        pass_price = int(payload.get("pass_price") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("pass_price must be an integer")
+    if pass_price < 0:
+        raise ValueError("pass_price must be 0 or more")
+
+    trips = []
+    for raw in payload.get("trips", []):
+        trip = normalize_trip(raw)
+        if not (trip["from_name"] and trip["from_nsr"] and trip["to_name"] and trip["to_nsr"] and trip["lines"]):
+            raise ValueError(f"Incomplete route: {trip['name'] or 'unnamed'}")
+        trips.append(trip)
+
+    return {
+        "notify_service": str(payload.get("notify_service") or "").strip(),
+        "scan_time": scan_time,
+        "pass_price": pass_price,
+        "contact_name": str(payload.get("contact_name") or "").strip(),
+        "contact_email": str(payload.get("contact_email") or "").strip(),
+        "trips": trips,
+    }
 
 
 def add_months(day, months):
@@ -65,6 +137,26 @@ def supervisor_token():
     if s6_path.exists():
         return s6_path.read_text().strip()
     return ""
+
+
+def list_notify_services():
+    token = supervisor_token()
+    if not token:
+        return []
+    try:
+        req = urllib.request.Request(
+            "http://supervisor/core/api/services",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            domains = json.loads(resp.read())
+        for item in domains:
+            if item.get("domain") == "notify":
+                names = [f"notify.{k}" for k in item.get("services", {}) if k != "send_message"]
+                return sorted(names, key=lambda n: (not n.startswith("notify.mobile_app_"), n))
+    except Exception:
+        pass
+    return []
 
 
 def ingress_url():
@@ -89,7 +181,7 @@ def ingress_url():
 
 
 def notify(title, message):
-    service = OPTIONS.get("notify_service", "").strip().removeprefix("notify.")
+    service = get_settings().get("notify_service", "").strip().removeprefix("notify.")
     if not service:
         return
     token = supervisor_token()
@@ -130,32 +222,34 @@ def notify_new_claims():
 
 
 def run_scan():
-    """Scans the last few finished days. Returns True if the most recent day was available."""
+    """Scans the last few finished days for enabled routes. Returns True if yesterday was available."""
+    trips = [t for t in get_settings()["trips"] if t.get("enabled", True)]
     yesterday = datetime.now(scan.OSLO).date() - timedelta(days=1)
     latest_available = False
-    for offset in range(LOOKBACK_DAYS):
-        day = yesterday - timedelta(days=offset)
-        text = scan.fetch_day(day)
-        if text is None:
-            continue
-        latest_available = latest_available or offset == 0
-        journeys = scan.group_journeys(text)
-        with db_lock:
-            for trip in OPTIONS["trips"]:
-                for claim in scan.find_qualifying(journeys, trip):
-                    columns = ", ".join(claim)
-                    marks = ", ".join(f":{k}" for k in claim)
-                    db.execute(f"INSERT OR IGNORE INTO claims ({columns}) VALUES ({marks})", claim)
-            db.commit()
+    if trips:
+        for offset in range(LOOKBACK_DAYS):
+            day = yesterday - timedelta(days=offset)
+            text = scan.fetch_day(day)
+            if text is None:
+                continue
+            latest_available = latest_available or offset == 0
+            journeys = scan.group_journeys(text)
+            with db_lock:
+                for trip in trips:
+                    for claim in scan.find_qualifying(journeys, trip):
+                        columns = ", ".join(claim)
+                        marks = ", ".join(f":{k}" for k in claim)
+                        db.execute(f"INSERT OR IGNORE INTO claims ({columns}) VALUES ({marks})", claim)
+                db.commit()
     set_meta("last_scan", datetime.now(scan.OSLO).isoformat(timespec="minutes"))
     notify_new_claims()
     return latest_available
 
 
 def scheduler():
-    hour, minute = map(int, OPTIONS["scan_time"].split(":"))
     last_attempt = 0.0
     while True:
+        hour, minute = map(int, get_settings()["scan_time"].split(":"))
         now = datetime.now(scan.OSLO)
         due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         today = now.date().isoformat()
@@ -169,18 +263,83 @@ def scheduler():
         time.sleep(60)
 
 
-def serialize(row):
+def serialize(row, settings):
     claim = dict(row)
-    claim["claim_url"] = scan.claim_url(claim, OPTIONS.get("contact_name", ""), OPTIONS.get("contact_email", ""))
+    claim["claim_url"] = scan.claim_url(claim, settings.get("contact_name", ""), settings.get("contact_email", ""))
     claim["deadline"] = add_months(date.fromisoformat(claim["operating_date"]), 3).isoformat()
     return claim
 
 
-def summary():
-    price = OPTIONS["pass_price"]
+def query_claims(params):
+    settings = get_settings()
+    status = params.get("status", ["all"])[0]
+    line = params.get("line", [""])[0].strip()
+    station = params.get("station", [""])[0].strip()
+    try:
+        page = max(1, int(params.get("page", ["1"])[0]))
+        page_size = min(100, max(1, int(params.get("page_size", ["20"])[0])))
+    except ValueError:
+        page, page_size = 1, 20
+
+    base_where, base_args = [], []
+    if line:
+        base_where.append("line = ?")
+        base_args.append(line)
+    if station:
+        base_where.append("(from_name = ? OR to_name = ?)")
+        base_args.extend([station, station])
+    base_sql = (" WHERE " + " AND ".join(base_where)) if base_where else ""
+
+    item_where = list(base_where)
+    item_args = list(base_args)
+    if status in STATUSES:
+        item_where.append("status = ?")
+        item_args.append(status)
+    item_sql = (" WHERE " + " AND ".join(item_where)) if item_where else ""
+
     with db_lock:
+        count_rows = db.execute(f"SELECT status, COUNT(*) AS n FROM claims{base_sql} GROUP BY status", base_args).fetchall()
+        counts = {s: 0 for s in STATUSES}
+        for r in count_rows:
+            if r["status"] in counts:
+                counts[r["status"]] = r["n"]
+        counts["all"] = sum(counts.values())
+
+        total = counts[status] if status in STATUSES else counts["all"]
+        pages = max(1, math.ceil(total / page_size))
+        page = min(page, pages)
+        offset = (page - 1) * page_size
+
+        rows = db.execute(
+            f"SELECT * FROM claims{item_sql} ORDER BY operating_date DESC, dep_local DESC LIMIT ? OFFSET ?",
+            [*item_args, page_size, offset],
+        ).fetchall()
+
+        all_lines = [r[0] for r in db.execute("SELECT DISTINCT line FROM claims ORDER BY line").fetchall() if r[0]]
+        all_stations = [
+            r[0]
+            for r in db.execute(
+                "SELECT DISTINCT from_name AS s FROM claims UNION SELECT DISTINCT to_name AS s FROM claims ORDER BY s"
+            ).fetchall()
+            if r[0]
+        ]
         total_paid = db.execute("SELECT COALESCE(SUM(paid_nok), 0) FROM claims WHERE status = 'paid'").fetchone()[0]
+        overall_rows = db.execute("SELECT status, COUNT(*) AS n FROM claims GROUP BY status").fetchall()
+        overall = {s: 0 for s in STATUSES}
+        for r in overall_rows:
+            if r["status"] in overall:
+                overall[r["status"]] = r["n"]
+
+    price = settings["pass_price"]
     return {
+        "claims": [serialize(r, settings) for r in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+        "counts": counts,
+        "overall": overall,
+        "filters": {"lines": all_lines, "stations": all_stations},
         "pass_price": price,
         "per_claim": round(price / 60, 2),
         "cap_per_30_days": round(price / 2, 2),
@@ -199,26 +358,47 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        path = self.path.split("?")[0]
+        parsed = urlsplit(self.path)
+        path = parsed.path
+        params = parse_qs(parsed.query)
         if path in ("/", "/index.html"):
             self.reply((STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/claims":
-            with db_lock:
-                rows = db.execute("SELECT * FROM claims ORDER BY operating_date DESC, dep_local DESC").fetchall()
-            self.reply({"claims": [serialize(r) for r in rows], **summary()})
+            self.reply(query_claims(params))
+        elif path == "/api/settings":
+            self.reply({"settings": get_settings(), "notify_services": list_notify_services()})
+        elif path == "/api/stations":
+            q = params.get("q", [""])[0]
+            try:
+                self.reply({"stations": scan.search_stations(q)})
+            except Exception as err:
+                self.reply({"error": str(err)}, status=502)
         else:
             self.reply({"error": "not found"}, status=404)
 
     def do_POST(self):
-        path = self.path.split("?")[0]
+        path = urlsplit(self.path).path
         length = int(self.headers.get("Content-Length") or 0)
-        payload = json.loads(self.rfile.read(length) or b"{}")
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            return self.reply({"error": "invalid json"}, status=400)
+
         if path == "/api/scan":
             try:
                 run_scan()
             except Exception as err:
                 return self.reply({"error": str(err)}, status=502)
             return self.reply({"ok": True})
+
+        if path == "/api/settings":
+            try:
+                validated = validate_settings(payload)
+            except ValueError as err:
+                return self.reply({"error": str(err)}, status=400)
+            set_meta("settings", json.dumps(validated))
+            return self.reply({"ok": True, "settings": validated})
+
         if path.startswith("/api/claims/"):
             status = payload.get("status")
             if status not in STATUSES:
@@ -239,6 +419,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 db.commit()
             return self.reply({"ok": True})
+
         self.reply({"error": "not found"}, status=404)
 
     def log_message(self, *args):
@@ -246,5 +427,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    get_settings()
     threading.Thread(target=scheduler, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8099), Handler).serve_forever()

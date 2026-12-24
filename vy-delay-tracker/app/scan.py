@@ -1,6 +1,7 @@
 import csv
 import gzip
 import io
+import json
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -9,8 +10,27 @@ from zoneinfo import ZoneInfo
 
 OSLO = ZoneInfo("Europe/Oslo")
 FILE_URL = "https://storage.googleapis.com/siri_et_files_data-entur-no/siri-et/daily/{date}/VYG/000000000000.csv.gz"
+GEOCODER_URL = "https://api.entur.io/geocoder/v1/autocomplete"
 CLAIM_FORM = "https://www.vy.no/kundeservice/skjema/prisavslag-og-erstatning"
 MIN_DELAY_MINUTES = 30
+
+
+def search_stations(query):
+    query = query.strip()
+    if len(query) < 2:
+        return []
+    url = f"{GEOCODER_URL}?{urlencode({'text': query, 'layers': 'venue', 'categories': 'railStation', 'size': 8})}"
+    req = urllib.request.Request(url, headers={"ET-Client-Name": "ha-vy-delay-tracker"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read())
+    results = []
+    for feat in data.get("features", []):
+        props = feat.get("properties", {})
+        nsr = props.get("id", "")
+        label = props.get("name", "")
+        if nsr.startswith("NSR:StopPlace:") and label:
+            results.append({"name": label.removesuffix(" stasjon"), "label": label, "nsr": nsr})
+    return results
 
 
 def fetch_day(day):

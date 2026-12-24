@@ -8,12 +8,8 @@ Add this repository URL in Home Assistant under Settings > Add-ons > Add-on stor
 
 Or copy the `vy-delay-tracker` folder to your HAOS `/addons` share and reload the add-on store.
 
-## Options
+## Settings
 
-- `notify_service`: the mobile app notify service, e.g. `notify.mobile_app_my_phone`.
-- `scan_time`: local time for the daily scan. The last 3 finished days are scanned, so missed days catch up.
-- `pass_price`: price of your 30-day pass in NOK. Used only to show the expected amount (50% of price / 30, capped at 50% of price per 30 days).
-- `contact_name`, `contact_email`: pre-filled in the Vy form. The bank account is not stored; enter it on vy.no.
-- `trips`: one entry per direction. `from_name` / `to_name` must match the station name in Entur data without the "stasjon" suffix. `from_nsr` / `to_nsr` are NSR StopPlace ids. `lines` are the line names to check (e.g. `R13`, `R13x`).
+Configure notifications, scan time, pass price, contact details, and tracked routes directly inside the **Vy Delays** sidebar UI (Settings tab). Initial defaults are seeded once from the add-on options on first launch, and changes take effect immediately without restarting the add-on.
 
-Claims are stored in `/data/claims.db`. The deadline shown is 3 months after the trip.
+Claims and settings are stored in `/data/claims.db`. The deadline shown is 3 months after the trip.

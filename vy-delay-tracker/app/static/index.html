@@ -5,40 +5,393 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vy Delays</title>
 <style>
-  :root { color-scheme: light dark; --bg: #fff; --card: #f4f5f7; --text: #1b1d21; --muted: #6b7280; --accent: #03a9f4; --bad: #d93025; --ok: #1e8e3e; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111318; --card: #1c1f26; --text: #e6e8eb; --muted: #9aa0a6; } }
-  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
-  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-  h1 { font-size: 20px; margin: 0; }
-  .meta { color: var(--muted); font-size: 13px; }
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-  button, select, input { font: inherit; color: inherit; background: var(--card); border: 1px solid #8884; border-radius: 8px; padding: 6px 10px; }
-  button { cursor: pointer; }
-  button.active, button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .claim { background: var(--card); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; display: grid; gap: 8px; }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
-  .title { font-weight: 600; }
-  .badge { padding: 2px 8px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; background: var(--bad); }
-  .badge.cancelled { background: #7b1fa2; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #eef1f5;
+    --border: #dde2ea;
+    --text: #181c23;
+    --muted: #606a78;
+    --vy: #00866e;
+    --vy-hover: #006f5b;
+    --accent: #0284c7;
+    --danger: #dc2626;
+    --danger-bg: #fee2e2;
+    --cancel: #7c3aed;
+    --cancel-bg: #ede9fe;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --warn: #b45309;
+    --warn-bg: #fef3c7;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418;
+      --surface: #1a1f26;
+      --surface-2: #242b35;
+      --border: #2e3744;
+      --text: #e8ecf1;
+      --muted: #97a2b0;
+      --vy: #10a387;
+      --vy-hover: #0e8b73;
+      --accent: #38bdf8;
+      --danger: #f87171;
+      --danger-bg: rgba(220, 38, 38, 0.18);
+      --cancel: #c4b5fd;
+      --cancel-bg: rgba(124, 58, 237, 0.22);
+      --ok: #4ade80;
+      --ok-bg: rgba(21, 128, 61, 0.22);
+      --warn: #fbbf24;
+      --warn-bg: rgba(180, 83, 9, 0.22);
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-dot {
+    width: 12px; height: 12px; border-radius: 999px; background: var(--vy);
+    box-shadow: 0 0 0 4px rgba(0, 134, 110, 0.18);
+  }
+  h1 { font-size: 20px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; font-weight: 650; margin: 0 0 12px; }
+  .muted { color: var(--muted); font-size: 13px; }
+
+  .header-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .nav {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .nav button {
+    border: none; background: transparent; padding: 6px 14px; border-radius: 7px; font-weight: 550;
+  }
+  .nav button.active {
+    background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+  }
+
+  button, select, input {
+    font: inherit;
+    color: inherit;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 11px;
+  }
+  button { cursor: pointer; transition: background 0.12s, border-color 0.12s, opacity 0.12s; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: 0.55; cursor: default; }
+  button.primary, a.btn-primary {
+    background: var(--vy); color: #fff; border-color: var(--vy); font-weight: 600;
+  }
+  button.primary:hover:not(:disabled), a.btn-primary:hover {
+    background: var(--vy-hover); border-color: var(--vy-hover);
+  }
+  button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  button.ghost:hover { color: var(--text); background: var(--surface-2); border-color: transparent; }
+  button.danger-text { background: transparent; color: var(--danger); border-color: transparent; padding: 5px 8px; }
+  button.danger-text:hover { background: var(--danger-bg); }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 11px 14px;
+    box-shadow: var(--shadow);
+  }
+  .stat-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .stat-val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+  .stat-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tabs button {
+    border-radius: 999px; padding: 5px 12px; font-size: 13px; background: var(--surface);
+  }
+  .tabs button.active {
+    background: var(--vy); color: #fff; border-color: var(--vy); font-weight: 600;
+  }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .filters select { font-size: 13px; padding: 6px 10px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    box-shadow: var(--shadow);
+  }
+  .claim { display: grid; gap: 10px; }
+  .claim-top {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+  }
+  .claim-left { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
+  .claim-right { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+  .line-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 750;
+    letter-spacing: 0.02em;
+    color: #fff;
+    background: #00866e;
+  }
+  .route-title { font-weight: 650; font-size: 15px; }
+  .when { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+  .pill {
+    display: inline-flex; align-items: center; padding: 3px 9px;
+    border-radius: 999px; font-size: 12px; font-weight: 650;
+  }
+  .pill.delay { background: var(--danger-bg); color: var(--danger); }
+  .pill.cancelled { background: var(--cancel-bg); color: var(--cancel); }
+  .pill.paid { background: var(--ok-bg); color: var(--ok); }
+  .pill.none { background: var(--surface-2); color: var(--muted); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.id-tag { background: var(--surface-2); color: var(--text); font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 500; }
+
+  .claim-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; align-items: center; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .actions input.claim-id { width: 170px; }
-  .actions input.paid { width: 120px; }
-  .outcome { font-size: 13px; font-weight: 600; color: var(--ok); }
-  .outcome.none { color: var(--muted); }
-  a.link { background: var(--accent); color: #fff; text-decoration: none; padding: 6px 12px; border-radius: 8px; }
-  .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+  .actions input.claim-id { width: 165px; }
+  .actions input.paid { width: 110px; }
+  a.btn-primary {
+    text-decoration: none;
+    padding: 7px 13px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+  }
+
+  .pager {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .pager-btns { display: flex; gap: 6px; align-items: center; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+  }
+  .field { display: grid; gap: 5px; }
+  .field label { font-size: 13px; font-weight: 550; color: var(--muted); }
+  .field input { width: 100%; }
+
+  .route-list { display: grid; gap: 8px; margin-bottom: 16px; }
+  .route-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg);
+  }
+  .route-row.disabled { opacity: 0.55; }
+  .route-info { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .route-info input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--vy); cursor: pointer; }
+  .nsr-sub { font-size: 12px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, monospace; }
+
+  .add-box {
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+    display: grid;
+    gap: 12px;
+  }
+  .station-wrap { position: relative; }
+  .suggestions {
+    position: absolute;
+    left: 0; right: 0; top: 100%;
+    z-index: 20;
+    margin-top: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+    overflow: hidden;
+  }
+  .suggestions button {
+    display: flex; justify-content: space-between; width: 100%;
+    border: none; border-radius: 0; text-align: left; padding: 8px 12px;
+    background: transparent;
+  }
+  .suggestions button:hover { background: var(--surface-2); }
+  .selected-nsr { font-size: 12px; color: var(--vy); font-family: ui-monospace, SFMono-Regular, monospace; min-height: 16px; }
+
+  .empty { color: var(--muted); padding: 36px 16px; text-align: center; }
+  .toast {
+    position: fixed; right: 16px; bottom: 16px; z-index: 50;
+    background: var(--text); color: var(--bg);
+    padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 550;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    opacity: 0; transform: translateY(8px); pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.err { background: var(--danger); color: #fff; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
-<header>
-  <div>
-    <h1>Vy delays</h1>
-    <div class="meta" id="meta"></div>
-  </div>
-  <button id="scan">Scan now</button>
-</header>
-<div class="tabs" id="tabs"></div>
-<div id="list"></div>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div>
+        <h1>Vy Delays</h1>
+        <div class="muted" id="last-scan"></div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="nav">
+        <button id="nav-delays" class="active">Delays</button>
+        <button id="nav-settings">Settings</button>
+      </div>
+      <button id="scan" class="primary">Scan now</button>
+    </div>
+  </header>
+
+  <section id="view-delays">
+    <div class="stats" id="stats"></div>
+    <div class="toolbar">
+      <div class="tabs" id="tabs"></div>
+      <div class="filters">
+        <select id="filter-line" aria-label="Filter by train line"></select>
+        <select id="filter-station" aria-label="Filter by station"></select>
+        <button id="filter-clear" class="ghost hidden">Clear</button>
+      </div>
+    </div>
+    <div id="list"></div>
+    <div class="pager hidden" id="pager"></div>
+  </section>
+
+  <section id="view-settings" class="hidden">
+    <div class="card">
+      <h2>General settings</h2>
+      <div class="grid-2">
+        <div class="field">
+          <label for="s-notify">Notify service</label>
+          <input id="s-notify" list="notify-list" placeholder="notify.mobile_app_...">
+          <datalist id="notify-list"></datalist>
+        </div>
+        <div class="field">
+          <label for="s-scan-time">Daily scan time (Oslo)</label>
+          <input id="s-scan-time" type="time">
+        </div>
+        <div class="field">
+          <label for="s-price">30-day pass price (NOK)</label>
+          <input id="s-price" type="number" min="0" step="1" placeholder="e.g. 2627">
+          <div class="muted" id="price-hint"></div>
+        </div>
+        <div class="field">
+          <label for="s-name">Contact name (Vy form)</label>
+          <input id="s-name" placeholder="Optional">
+        </div>
+        <div class="field">
+          <label for="s-email">Contact email (Vy form)</label>
+          <input id="s-email" type="email" placeholder="Optional">
+        </div>
+      </div>
+      <div class="actions" style="margin-top: 14px;">
+        <button id="save-general" class="primary">Save settings</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="claim-top" style="margin-bottom: 12px;">
+        <div>
+          <h2 style="margin: 0;">Tracked routes</h2>
+          <div class="muted" id="route-summary"></div>
+        </div>
+        <div class="actions">
+          <button id="routes-all-on">Enable all</button>
+          <button id="routes-all-off">Disable all</button>
+        </div>
+      </div>
+      <div class="route-list" id="route-list"></div>
+
+      <div class="add-box">
+        <h2 style="margin: 0;">Add route</h2>
+        <div class="grid-2">
+          <div class="field station-wrap">
+            <label for="add-from">From station</label>
+            <input id="add-from" placeholder="Start typing station name..." autocomplete="off">
+            <div class="selected-nsr" id="add-from-nsr"></div>
+            <div class="suggestions hidden" id="add-from-list"></div>
+          </div>
+          <div class="field station-wrap">
+            <label for="add-to">To station</label>
+            <input id="add-to" placeholder="Start typing station name..." autocomplete="off">
+            <div class="selected-nsr" id="add-to-nsr"></div>
+            <div class="suggestions hidden" id="add-to-list"></div>
+          </div>
+          <div class="field">
+            <label for="add-lines">Train lines (comma-separated)</label>
+            <input id="add-lines" placeholder="e.g. R13, R13x">
+          </div>
+        </div>
+        <div class="actions">
+          <label style="display: inline-flex; gap: 8px; align-items: center; cursor: pointer;">
+            <input id="add-both" type="checkbox" checked style="width: 16px; height: 16px; accent-color: var(--vy);">
+            Add both directions
+          </label>
+          <button id="add-route-btn" class="primary">Add route</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
 
 <script>
 const STATUSES = [
@@ -48,8 +401,35 @@ const STATUSES = [
   ["no_compensation", "No compensation"],
   ["ignored", "Ignored"],
 ];
-let data = { claims: [] };
-let tab = "unclaimed";
+
+const LINE_COLORS = {
+  R13: "#00866e",
+  R13x: "#0f766e",
+  R14: "#d97706",
+  R21: "#4f46e5",
+  R22: "#9333ea",
+  R31: "#0284c7",
+  RE30: "#1d4ed8",
+  RE10: "#0369a1",
+  RE11: "#0e7490",
+  R12: "#b45309",
+  L1: "#e11d48",
+  L2: "#db2777",
+};
+
+const state = {
+  view: "delays",
+  status: "unclaimed",
+  line: "",
+  station: "",
+  page: 1,
+  pageSize: 20,
+  claimsData: null,
+  settings: null,
+  notifyServices: [],
+  addFrom: null,
+  addTo: null,
+};
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -57,46 +437,189 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
-async function load() {
-  data = await (await fetch("api/claims")).json();
-  render();
+let toastTimer;
+function showToast(msg, isError = false) {
+  const node = document.getElementById("toast");
+  node.textContent = msg;
+  node.className = "toast show" + (isError ? " err" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.remove("show"), 2600);
 }
 
-async function save(claim, fields) {
-  await fetch(`api/claims/${claim.id}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status: claim.status, case_number: claim.case_number, paid_nok: claim.paid_nok, ...fields }),
+function lineColor(line) {
+  return LINE_COLORS[line] || LINE_COLORS[line.toUpperCase()] || "#00866e";
+}
+
+function lineBadge(line) {
+  const badge = el("span", { className: "line-tag" }, line);
+  badge.style.background = lineColor(line);
+  return badge;
+}
+
+function daysUntil(isoDate) {
+  const target = new Date(isoDate + "T00:00:00");
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  return Math.round((target - now) / 86400000);
+}
+
+async function api(url, body) {
+  const opts = body !== undefined
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : {};
+  const res = await fetch(url, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function loadClaims() {
+  const q = new URLSearchParams({
+    status: state.status,
+    page: String(state.page),
+    page_size: String(state.pageSize),
   });
-  await load();
+  if (state.line) q.set("line", state.line);
+  if (state.station) q.set("station", state.station);
+  state.claimsData = await api(`api/claims?${q}`);
+  state.page = state.claimsData.page;
+  renderDelays();
 }
 
-function render() {
-  const { claims, per_claim, cap_per_30_days, total_paid, last_scan } = data;
-  document.getElementById("meta").textContent = [
-    last_scan ? `Last scan ${last_scan.replace("T", " ")}` : "Not scanned yet",
-    per_claim ? `~${per_claim} NOK per claim, max ${cap_per_30_days} NOK per 30 days` : "Set pass_price in the add-on options to see amounts",
-    total_paid ? `Paid so far: ${total_paid} NOK` : null,
-  ].filter(Boolean).join(" · ");
+async function loadSettings() {
+  const data = await api("api/settings");
+  state.settings = data.settings;
+  state.notifyServices = data.notify_services || [];
+  renderSettings();
+}
+
+async function saveClaim(claim, fields) {
+  try {
+    await api(`api/claims/${claim.id}`, {
+      status: claim.status,
+      case_number: claim.case_number,
+      paid_nok: claim.paid_nok,
+      ...fields,
+    });
+    showToast("Claim saved");
+    await loadClaims();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function saveSettings(next, toastMsg = "Settings saved") {
+  try {
+    const res = await api("api/settings", next);
+    state.settings = res.settings;
+    renderSettings();
+    showToast(toastMsg);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function setView(view) {
+  state.view = view;
+  document.getElementById("nav-delays").classList.toggle("active", view === "delays");
+  document.getElementById("nav-settings").classList.toggle("active", view === "settings");
+  document.getElementById("view-delays").classList.toggle("hidden", view !== "delays");
+  document.getElementById("view-settings").classList.toggle("hidden", view !== "settings");
+  if (view === "settings") loadSettings();
+  else loadClaims();
+}
+
+function renderDelays() {
+  const d = state.claimsData;
+  if (!d) return;
+
+  document.getElementById("last-scan").textContent = d.last_scan
+    ? `Last scan ${d.last_scan.replace("T", " ")}`
+    : "Not scanned yet";
+
+  const stats = document.getElementById("stats");
+  stats.replaceChildren(
+    statCard("Unclaimed", String(d.overall.unclaimed || 0), "Ready to review"),
+    statCard("Submitted", String(d.overall.submitted || 0), "Waiting for Vy"),
+    statCard("Paid total", `${d.total_paid} NOK`, `${d.overall.paid || 0} paid claim${d.overall.paid === 1 ? "" : "s"}`),
+    d.per_claim
+      ? statCard("Est. per claim", `~${d.per_claim} NOK`, `Cap ${d.cap_per_30_days} NOK / 30d`)
+      : statCard("Pass price", "Not set", "Set in Settings for NOK est."),
+  );
 
   const tabs = document.getElementById("tabs");
   tabs.replaceChildren(
-    ...[...STATUSES, ["all", "All"]].map(([value, label]) => {
-      const count = value === "all" ? claims.length : claims.filter((c) => c.status === value).length;
-      return el("button", { className: value === tab ? "active" : "", onclick: () => { tab = value; render(); } }, `${label} (${count})`);
-    })
+    ...[...STATUSES, ["all", "All"]].map(([value, label]) =>
+      el("button", {
+        className: value === state.status ? "active" : "",
+        onclick: () => { state.status = value; state.page = 1; loadClaims(); },
+      }, `${label} (${d.counts[value] || 0})`)
+    )
   );
 
-  const shown = claims.filter((c) => tab === "all" || c.status === tab);
-  document.getElementById("list").replaceChildren(
-    ...(shown.length ? shown.map(card) : [el("div", { className: "empty" }, "Nothing here")])
+  const lineSel = document.getElementById("filter-line");
+  lineSel.replaceChildren(
+    el("option", { value: "", selected: !state.line }, "All lines"),
+    ...d.filters.lines.map((l) => el("option", { value: l, selected: l === state.line }, l))
   );
+
+  const stationSel = document.getElementById("filter-station");
+  stationSel.replaceChildren(
+    el("option", { value: "", selected: !state.station }, "All stations"),
+    ...d.filters.stations.map((s) => el("option", { value: s, selected: s === state.station }, s))
+  );
+
+  document.getElementById("filter-clear").classList.toggle("hidden", !state.line && !state.station);
+
+  const list = document.getElementById("list");
+  list.replaceChildren(
+    ...(d.claims.length ? d.claims.map(claimCard) : [el("div", { className: "card empty" }, "No delays match these filters.")])
+  );
+
+  const pager = document.getElementById("pager");
+  if (d.total === 0) {
+    pager.classList.add("hidden");
+  } else {
+    pager.classList.remove("hidden");
+    const start = (d.page - 1) * d.page_size + 1;
+    const end = Math.min(d.total, d.page * d.page_size);
+    const prevBtn = el("button", { disabled: d.page <= 1, onclick: () => { state.page--; loadClaims(); } }, "Previous");
+    const nextBtn = el("button", { disabled: d.page >= d.pages, onclick: () => { state.page++; loadClaims(); } }, "Next");
+    pager.replaceChildren(
+      el("span", { className: "muted" }, `Showing ${start}-${end} of ${d.total}`),
+      d.pages > 1
+        ? el("div", { className: "pager-btns" }, prevBtn, el("span", { className: "muted" }, `Page ${d.page} of ${d.pages}`), nextBtn)
+        : el("span")
+    );
+  }
 }
 
-function card(claim) {
+function statCard(label, val, sub) {
+  return el("div", { className: "stat" },
+    el("div", { className: "stat-label" }, label),
+    el("div", { className: "stat-val" }, val),
+    el("div", { className: "stat-sub" }, sub));
+}
+
+function claimCard(claim) {
   const late = claim.kind === "cancelled"
-    ? el("span", { className: "badge cancelled" }, claim.delay_minutes ? `Cancelled, next +${claim.delay_minutes} min` : "Cancelled")
-    : el("span", { className: "badge" }, `+${claim.delay_minutes} min`);
+    ? el("span", { className: "pill cancelled" }, claim.delay_minutes ? `Cancelled · +${claim.delay_minutes} min` : "Cancelled")
+    : el("span", { className: "pill delay" }, `+${claim.delay_minutes} min`);
+
+  const outcome = claim.status === "paid" && claim.paid_nok != null
+    ? el("span", { className: "pill paid" }, `Paid ${claim.paid_nok} NOK`)
+    : claim.status === "no_compensation"
+      ? el("span", { className: "pill none" }, "No compensation")
+      : "";
+
+  const leftDays = daysUntil(claim.deadline);
+  const deadlineEl = claim.status === "unclaimed" && leftDays <= 14
+    ? el("span", { className: "pill warn" }, leftDays < 0 ? `Expired ${claim.deadline}` : `Due ${claim.deadline} (${leftDays}d left)`)
+    : el("span", {}, `Claim by ${claim.deadline}`);
+
+  const metaItems = [el("span", {}, `Aimed arrival ${claim.arr_local}`), deadlineEl];
+  if (claim.note) metaItems.push(el("span", {}, claim.note));
+  if (claim.case_number) metaItems.push(el("span", { className: "pill id-tag" }, claim.case_number));
 
   const status = el("select", {},
     ...STATUSES.map(([value, label]) => el("option", { value, selected: value === claim.status }, label)));
@@ -114,45 +637,227 @@ function card(claim) {
         nextStatus = "submitted";
       }
     }
-    save(claim, { status: nextStatus, case_number: id, paid_nok: nextStatus === "no_compensation" ? null : amount });
+    saveClaim(claim, { status: nextStatus, case_number: id, paid_nok: nextStatus === "no_compensation" ? null : amount });
   };
 
   status.onchange = () => commit(status.value);
   const onEnter = (e) => { if (e.key === "Enter") commit(); };
   caseNumber.onkeydown = onEnter;
   paid.onkeydown = onEnter;
-  const saveButton = el("button", { onclick: () => commit() }, "Save");
 
-  const metaParts = [`Aimed arrival ${claim.arr_local}`, `claim by ${claim.deadline}`];
-  if (claim.note) metaParts.push(claim.note);
-  if (claim.case_number) metaParts.push(`Claim ID: ${claim.case_number}`);
-
-  const outcome = claim.status === "paid" && claim.paid_nok != null
-    ? el("span", { className: "outcome" }, `Paid ${claim.paid_nok} NOK`)
-    : claim.status === "no_compensation"
-      ? el("span", { className: "outcome none" }, "No compensation")
-      : "";
-
-  return el("div", { className: "claim" },
-    el("div", { className: "row" },
-      el("span", { className: "title" }, `${claim.operating_date} ${claim.dep_local} · ${claim.trip} · ${claim.line}`),
-      el("span", { className: "actions" }, outcome, late)),
-    el("div", { className: "meta" }, metaParts.join(" · ")),
+  return el("div", { className: "card claim" },
+    el("div", { className: "claim-top" },
+      el("div", { className: "claim-left" },
+        lineBadge(claim.line),
+        el("span", { className: "route-title" }, `${claim.from_name} → ${claim.to_name}`),
+        el("span", { className: "when" }, `${claim.operating_date} · ${claim.dep_local}`)),
+      el("div", { className: "claim-right" }, outcome, late)),
+    el("div", { className: "claim-meta" }, ...metaItems),
     el("div", { className: "actions" },
-      el("a", { className: "link", href: claim.claim_url, target: "_blank", rel: "noopener" }, "Open Vy form"),
-      status, caseNumber, paid, saveButton));
+      el("a", { className: "btn-primary", href: claim.claim_url, target: "_blank", rel: "noopener" }, "Open Vy form"),
+      status, caseNumber, paid,
+      el("button", { onclick: () => commit() }, "Save")));
 }
 
-document.getElementById("scan").onclick = async (event) => {
-  event.target.disabled = true;
-  event.target.textContent = "Scanning...";
-  await fetch("api/scan", { method: "POST" });
-  event.target.disabled = false;
-  event.target.textContent = "Scan now";
-  load();
+function updatePriceHint() {
+  const price = Number(document.getElementById("s-price").value) || 0;
+  document.getElementById("price-hint").textContent = price > 0
+    ? `~${(price / 60).toFixed(2)} NOK per claim, max ${(price / 2).toFixed(0)} NOK per 30 days`
+    : "Enter your monthly pass price to show estimated payout amounts";
+}
+
+function renderSettings() {
+  const s = state.settings;
+  if (!s) return;
+
+  document.getElementById("s-notify").value = s.notify_service || "";
+  document.getElementById("notify-list").replaceChildren(
+    ...state.notifyServices.map((srv) => el("option", { value: srv }))
+  );
+  document.getElementById("s-scan-time").value = s.scan_time || "08:00";
+  document.getElementById("s-price").value = s.pass_price ?? 0;
+  document.getElementById("s-name").value = s.contact_name || "";
+  document.getElementById("s-email").value = s.contact_email || "";
+  updatePriceHint();
+
+  const activeCount = s.trips.filter((t) => t.enabled).length;
+  document.getElementById("route-summary").textContent = `${s.trips.length} routes configured · ${activeCount} enabled for scanning`;
+
+  const list = document.getElementById("route-list");
+  list.replaceChildren(
+    ...(s.trips.length
+      ? s.trips.map((trip, idx) => {
+          const cb = el("input", {
+            type: "checkbox",
+            checked: trip.enabled,
+            onchange: () => {
+              const trips = s.trips.map((t, i) => (i === idx ? { ...t, enabled: cb.checked } : t));
+              saveSettings({ ...s, trips }, cb.checked ? `Enabled ${trip.name}` : `Paused ${trip.name}`);
+            },
+          });
+          const removeBtn = el("button", {
+            className: "danger-text",
+            onclick: () => {
+              const trips = s.trips.filter((_, i) => i !== idx);
+              saveSettings({ ...s, trips }, `Removed ${trip.name}`);
+            },
+          }, "Remove");
+
+          return el("div", { className: "route-row" + (trip.enabled ? "" : " disabled") },
+            el("div", { className: "route-info" },
+              cb,
+              el("div", {},
+                el("div", { style: "font-weight: 600;" }, `${trip.from_name} → ${trip.to_name}`),
+                el("div", { className: "nsr-sub" }, `${trip.from_nsr} → ${trip.to_nsr}`)),
+              ...trip.lines.map(lineBadge)),
+            removeBtn);
+        })
+      : [el("div", { className: "empty" }, "No routes configured yet. Add one below.")])
+  );
+}
+
+function setupStationSearch(inputId, listId, nsrId, key) {
+  const input = document.getElementById(inputId);
+  const box = document.getElementById(listId);
+  const nsrLabel = document.getElementById(nsrId);
+  let timer;
+
+  input.oninput = () => {
+    state[key] = null;
+    nsrLabel.textContent = "";
+    const q = input.value.trim();
+    clearTimeout(timer);
+    if (q.length < 2) {
+      box.classList.add("hidden");
+      return;
+    }
+    timer = setTimeout(async () => {
+      try {
+        const res = await api(`api/stations?q=${encodeURIComponent(q)}`);
+        if (!res.stations.length) {
+          box.classList.add("hidden");
+          return;
+        }
+        box.replaceChildren(
+          ...res.stations.map((st) =>
+            el("button", {
+              type: "button",
+              onclick: () => {
+                state[key] = st;
+                input.value = st.name;
+                nsrLabel.textContent = st.nsr;
+                box.classList.add("hidden");
+              },
+            }, el("span", {}, st.label), el("span", { className: "nsr-sub" }, st.nsr))
+          )
+        );
+        box.classList.remove("hidden");
+      } catch {
+        box.classList.add("hidden");
+      }
+    }, 220);
+  };
+
+  document.addEventListener("click", (e) => {
+    if (!input.parentElement.contains(e.target)) box.classList.add("hidden");
+  });
+}
+
+document.getElementById("nav-delays").onclick = () => setView("delays");
+document.getElementById("nav-settings").onclick = () => setView("settings");
+
+document.getElementById("filter-line").onchange = (e) => {
+  state.line = e.target.value; state.page = 1; loadClaims();
+};
+document.getElementById("filter-station").onchange = (e) => {
+  state.station = e.target.value; state.page = 1; loadClaims();
+};
+document.getElementById("filter-clear").onclick = () => {
+  state.line = ""; state.station = ""; state.page = 1; loadClaims();
 };
 
-load();
+document.getElementById("s-price").oninput = updatePriceHint;
+
+document.getElementById("save-general").onclick = () => {
+  const s = state.settings;
+  saveSettings({
+    ...s,
+    notify_service: document.getElementById("s-notify").value.trim(),
+    scan_time: document.getElementById("s-scan-time").value || "08:00",
+    pass_price: Number(document.getElementById("s-price").value) || 0,
+    contact_name: document.getElementById("s-name").value.trim(),
+    contact_email: document.getElementById("s-email").value.trim(),
+  });
+};
+
+document.getElementById("routes-all-on").onclick = () => {
+  const s = state.settings;
+  saveSettings({ ...s, trips: s.trips.map((t) => ({ ...t, enabled: true })) }, "All routes enabled");
+};
+document.getElementById("routes-all-off").onclick = () => {
+  const s = state.settings;
+  saveSettings({ ...s, trips: s.trips.map((t) => ({ ...t, enabled: false })) }, "All routes paused");
+};
+
+document.getElementById("add-route-btn").onclick = async () => {
+  const from = state.addFrom;
+  const to = state.addTo;
+  const lines = document.getElementById("add-lines").value.split(",").map((x) => x.trim()).filter(Boolean);
+  if (!from || !to) return showToast("Pick both stations from the dropdown list", true);
+  if (from.nsr === to.nsr) return showToast("From and To stations must be different", true);
+  if (!lines.length) return showToast("Enter at least one train line (e.g. R13)", true);
+
+  const both = document.getElementById("add-both").checked;
+  const additions = [{
+    name: `${from.name} to ${to.name}`,
+    from_name: from.name,
+    from_nsr: from.nsr,
+    to_name: to.name,
+    to_nsr: to.nsr,
+    lines,
+    enabled: true,
+  }];
+  if (both) {
+    additions.push({
+      name: `${to.name} to ${from.name}`,
+      from_name: to.name,
+      from_nsr: to.nsr,
+      to_name: from.name,
+      to_nsr: from.nsr,
+      lines,
+      enabled: true,
+    });
+  }
+
+  await saveSettings({ ...state.settings, trips: [...state.settings.trips, ...additions] }, both ? "Added both directions" : "Route added");
+  state.addFrom = null;
+  state.addTo = null;
+  document.getElementById("add-from").value = "";
+  document.getElementById("add-to").value = "";
+  document.getElementById("add-lines").value = "";
+  document.getElementById("add-from-nsr").textContent = "";
+  document.getElementById("add-to-nsr").textContent = "";
+};
+
+document.getElementById("scan").onclick = async (event) => {
+  const btn = event.target;
+  btn.disabled = true;
+  btn.textContent = "Scanning...";
+  try {
+    await api("api/scan", {});
+    showToast("Scan complete");
+    if (state.view === "delays") await loadClaims();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Scan now";
+  }
+};
+
+setupStationSearch("add-from", "add-from-list", "add-from-nsr", "addFrom");
+setupStationSearch("add-to", "add-to-list", "add-to-nsr", "addTo");
+loadClaims();
 </script>
 </body>
 </html>
