@@ -81,9 +81,12 @@ def fetch_day(day):
 
 def local_time(value):
     # The aimed/arrival/departure columns are Oslo local time despite the UTC suffix.
-    if not value:
+    if not value or len(value) < 19:
         return None
-    return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=OSLO)
+    try:
+        return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=OSLO)
+    except ValueError:
+        return None
 
 
 def whole_minutes(moment):
@@ -91,33 +94,45 @@ def whole_minutes(moment):
 
 
 def norm(name):
-    return name.casefold().strip().removesuffix(" stasjon")
+    return (name or "").casefold().strip().removesuffix(" stasjon")
+
+
+def is_true(value):
+    return (value or "").strip().lower() == "true"
 
 
 def group_journeys(text):
     journeys = {}
     for row in csv.DictReader(io.StringIO(text)):
-        journeys.setdefault(row["datedServiceJourneyId"], []).append(row)
+        jid = (row.get("datedServiceJourneyId") or "").strip()
+        try:
+            seq = int(row.get("sequenceNr") or "")
+        except ValueError:
+            continue
+        if not jid:
+            continue
+        row["_seq"] = seq
+        journeys.setdefault(jid, []).append(row)
     for calls in journeys.values():
-        calls.sort(key=lambda c: int(c["sequenceNr"]))
+        calls.sort(key=lambda c: c["_seq"])
     return journeys
 
 
 def is_cancelled(calls, call_a, call_b):
     return (
-        calls[0]["journeyCancellation"] == "true"
-        or call_a["stopCancellation"] == "true"
-        or call_b["stopCancellation"] == "true"
+        is_true(calls[0].get("journeyCancellation"))
+        or is_true(call_a.get("stopCancellation"))
+        or is_true(call_b.get("stopCancellation"))
     )
 
 
 def served_journeys(journeys, name_a, name_b):
     served = []
     for calls in journeys.values():
-        call_a = next((c for c in calls if norm(c["stopPointName"]) == name_a), None)
-        call_b = next((c for c in calls if norm(c["stopPointName"]) == name_b), None)
-        if call_a and call_b and int(call_a["sequenceNr"]) < int(call_b["sequenceNr"]):
-            if call_a["aimedDepartureTime"] and call_b["aimedArrivalTime"]:
+        call_a = next((c for c in calls if norm(c.get("stopPointName")) == name_a), None)
+        call_b = next((c for c in calls if norm(c.get("stopPointName")) == name_b), None)
+        if call_a and call_b and call_a["_seq"] < call_b["_seq"]:
+            if local_time(call_a.get("aimedDepartureTime")) and local_time(call_b.get("aimedArrivalTime")):
                 served.append((calls, call_a, call_b))
     return served
 
@@ -142,11 +157,13 @@ def find_qualifying(journeys, trip):
 
     found = []
     for calls, call_a, call_b in served:
-        line = calls[0]["lineRef"].split(":")[-1]
-        if lines and line.casefold() not in lines:
+        line = (calls[0].get("lineRef") or "").split(":")[-1]
+        if not line or (lines and line.casefold() not in lines):
             continue
         aimed_dep = local_time(call_a["aimedDepartureTime"])
         aimed_arr = local_time(call_b["aimedArrivalTime"])
+        if not aimed_dep or not aimed_arr:
+            continue
 
         if is_cancelled(calls, call_a, call_b):
             kind = "cancelled"
@@ -154,23 +171,28 @@ def find_qualifying(journeys, trip):
                 (r for r in replacements if local_time(r[1]["aimedDepartureTime"]) > aimed_dep), None
             )
             if replacement:
-                arr_raw = replacement[2]["arrivalTime"] or replacement[2]["aimedArrivalTime"]
-                delay = minutes_between(local_time(arr_raw), aimed_arr)
-                note = "Replacement {} {} from {}{}".format(
-                    replacement[0][0]["lineRef"].split(":")[-1],
-                    local_time(replacement[1]["aimedDepartureTime"]).strftime("%H:%M"),
-                    trip["from_name"],
-                    "" if replacement[2]["arrivalTime"] else " (scheduled)",
-                )
+                actual_arr = local_time(replacement[2].get("arrivalTime"))
+                repl_arr = actual_arr or local_time(replacement[2].get("aimedArrivalTime"))
+                if not repl_arr:
+                    delay, note = None, "Replacement arrival time unavailable"
+                else:
+                    delay = minutes_between(repl_arr, aimed_arr)
+                    note = "Replacement {} {} from {}{}".format(
+                        (replacement[0][0].get("lineRef") or "").split(":")[-1],
+                        local_time(replacement[1]["aimedDepartureTime"]).strftime("%H:%M"),
+                        trip["from_name"],
+                        "" if actual_arr else " (scheduled)",
+                    )
             else:
                 delay, note = None, "No later train that day"
             if delay is not None and delay <= MIN_DELAY_MINUTES:
                 continue
         else:
             kind, note = "delay", ""
-            if not call_b["arrivalTime"]:
+            actual_arr = local_time(call_b.get("arrivalTime"))
+            if not actual_arr:
                 continue
-            delay = minutes_between(local_time(call_b["arrivalTime"]), aimed_arr)
+            delay = minutes_between(actual_arr, aimed_arr)
             if delay <= MIN_DELAY_MINUTES:
                 continue
 
@@ -188,7 +210,7 @@ def find_qualifying(journeys, trip):
                 "dep_utc": aimed_dep.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
                 "arr_local": aimed_arr.strftime("%H:%M"),
                 "final_stop": next(
-                    (c["stopPointName"] for c in reversed(calls) if c["stopPointName"]), ""
+                    (c.get("stopPointName", "") for c in reversed(calls) if c.get("stopPointName")), ""
                 ).removesuffix(" stasjon"),
                 "kind": kind,
                 "delay_minutes": delay,

@@ -330,6 +330,23 @@
     background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
   }
   .line-chip.picked { color: #fff; border-color: transparent; }
+  .banner {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    padding: 11px 14px; border-radius: 12px; margin-bottom: 12px; font-size: 13px;
+    border: 1px solid var(--border); background: var(--surface);
+  }
+  .banner.warn { background: var(--warn-bg); border-color: transparent; color: var(--warn); font-weight: 550; }
+  .banner.info { background: var(--surface); border-color: var(--vy); }
+  .bulk-bar {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    padding: 9px 14px; border-radius: 10px; margin-bottom: 10px;
+    background: var(--surface-2); border: 1px solid var(--border); font-size: 13px;
+  }
+  .claim-check { width: 17px; height: 17px; margin: 0; accent-color: var(--vy); cursor: pointer; }
+  .filters input.search { font-size: 13px; padding: 6px 10px; width: 190px; }
+  .inline-group { display: flex; gap: 8px; align-items: center; }
+  .inline-group input { flex: 1; min-width: 0; }
+  .bar-row.wide { grid-template-columns: 48px 1fr 42px; }
 </style>
 </head>
 <body>
@@ -353,15 +370,19 @@
   </header>
 
   <section id="view-delays">
+    <div id="health-banner" class="banner warn hidden"></div>
+    <div id="onboarding-banner" class="banner info hidden"></div>
     <div class="stats" id="stats"></div>
     <div class="toolbar">
       <div class="tabs" id="tabs"></div>
       <div class="filters">
+        <input id="filter-q" class="search" type="search" placeholder="Search claim ID, route, date..." aria-label="Search claims">
         <select id="filter-line" aria-label="Filter by train line"></select>
         <select id="filter-station" aria-label="Filter by station"></select>
         <button id="filter-clear" class="ghost hidden">Clear</button>
       </div>
     </div>
+    <div id="bulk-bar" class="bulk-bar hidden"></div>
     <div id="list"></div>
     <div class="pager hidden" id="pager"></div>
   </section>
@@ -369,6 +390,10 @@
   <section id="view-stats" class="hidden">
     <div id="stats-loader" class="card loading-box hidden"><span class="spinner lg"></span><span>Loading statistics...</span></div>
     <div id="stats-content">
+      <div class="claim-top" style="margin-bottom: 12px;">
+        <div class="muted">Compensation and delay history</div>
+        <a class="btn-primary" href="api/claims.csv" download="vy-claims.csv">Download CSV</a>
+      </div>
       <div class="stats" id="stats-money"></div>
       <div class="card" id="stats-cap-card"></div>
       <div class="card">
@@ -386,7 +411,7 @@
           <div class="table-wrap" id="stats-weeks"></div>
         </div>
       </div>
-      <div class="grid-2">
+      <div class="grid-2" style="margin-bottom: 10px;">
         <div class="card" style="margin-bottom: 0;">
           <h2>By train line</h2>
           <div class="table-wrap" id="stats-lines"></div>
@@ -396,18 +421,26 @@
           <div id="stats-weekdays"></div>
         </div>
       </div>
+      <div class="card">
+        <h2>By departure hour</h2>
+        <div id="stats-hours"></div>
+      </div>
     </div>
   </section>
 
   <section id="view-settings" class="hidden">
     <div id="settings-loader" class="card loading-box hidden"><span class="spinner lg"></span><span>Loading settings...</span></div>
+    <div id="settings-error" class="hidden"></div>
     <div id="settings-content">
     <div class="card">
       <h2>General settings</h2>
       <div class="grid-2">
         <div class="field">
           <label for="s-notify">Notify service</label>
-          <input id="s-notify" list="notify-list" placeholder="notify.mobile_app_...">
+          <div class="inline-group">
+            <input id="s-notify" list="notify-list" placeholder="notify.mobile_app_...">
+            <button id="test-notify" type="button">Test</button>
+          </div>
           <datalist id="notify-list"></datalist>
         </div>
         <div class="field">
@@ -430,12 +463,22 @@
         <div class="field">
           <label for="s-bank">Norwegian bank account (11 digits, Vy form)</label>
           <input id="s-bank" inputmode="numeric" placeholder="Optional, e.g. 1234.56.78901">
-          <div class="muted">Optional. Stored locally and added to the Vy form link (never in push notifications).</div>
+          <div class="muted">Optional. Stored locally in HA backups and passed in the Vy form link (never in push notifications).</div>
         </div>
       </div>
       <div class="actions" style="margin-top: 14px;">
         <button id="save-general" class="primary">Save settings</button>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>Backfill past days</h2>
+      <div class="muted" style="margin-bottom: 10px;">Scan older Entur archives for your currently enabled routes (up to the 3-month claim window). Backfill does not send push notifications.</div>
+      <div class="actions">
+        <button id="backfill-30" type="button">Backfill last 30 days</button>
+        <button id="backfill-90" type="button">Backfill last 90 days</button>
+      </div>
+      <div id="backfill-status" class="hidden" style="margin-top: 12px;"></div>
     </div>
 
     <div class="card">
@@ -484,7 +527,7 @@
     </div>
   </section>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const STATUSES = [
@@ -515,8 +558,10 @@ const state = {
   status: "unclaimed",
   line: "",
   station: "",
+  q: "",
   page: 1,
   pageSize: 20,
+  selected: new Set(),
   claimsData: null,
   statsData: null,
   settings: null,
@@ -558,12 +603,41 @@ function daysUntil(isoDate) {
   return Math.round((target - now) / 86400000);
 }
 
+function daysSince(isoDate) {
+  return -daysUntil(isoDate);
+}
+
+function routeKey(t) {
+  return `${t.from_nsr}|${t.to_nsr}|${(t.lines || []).map((x) => x.toLowerCase()).sort().join(",")}`;
+}
+
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = el("textarea", { value: text, style: "position:fixed;opacity:0" });
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+}
+
 async function api(url, body, signal) {
   const opts = body !== undefined
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }
     : { signal };
   const res = await fetch(url, opts);
-  const data = await res.json();
+  const text = await res.text();
+  let data = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      throw new Error("Invalid server response");
+    }
+  }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -597,12 +671,17 @@ async function loadClaims() {
   });
   if (state.line) q.set("line", state.line);
   if (state.station) q.set("station", state.station);
+  if (state.q) q.set("q", state.q);
 
   try {
     const data = await api(`api/claims?${q}`, undefined, claimsAbort.signal);
     if (reqId !== claimsReqId) return;
     state.claimsData = data;
     state.page = data.page;
+    const visibleIds = new Set(data.claims.map((c) => c.id));
+    for (const id of [...state.selected]) {
+      if (!visibleIds.has(id)) state.selected.delete(id);
+    }
     list.classList.remove("is-loading");
     renderDelays();
   } catch (err) {
@@ -647,7 +726,9 @@ let settingsReqId = 0;
 async function loadSettings() {
   const reqId = ++settingsReqId;
   const loader = document.getElementById("settings-loader");
+  const errBox = document.getElementById("settings-error");
   const content = document.getElementById("settings-content");
+  errBox.classList.add("hidden");
   if (!state.settings) {
     loader.classList.remove("hidden");
     content.classList.add("hidden");
@@ -662,11 +743,16 @@ async function loadSettings() {
     loader.classList.add("hidden");
     content.classList.remove("hidden", "is-loading");
     renderSettings();
+    pollScanStatus();
   } catch (err) {
     if (reqId !== settingsReqId) return;
     loader.classList.add("hidden");
     content.classList.remove("is-loading");
     showToast(err.message, true);
+    if (!state.settings) {
+      errBox.replaceChildren(errorCard(err.message, loadSettings));
+      errBox.classList.remove("hidden");
+    }
   }
 }
 
@@ -721,13 +807,78 @@ function setView(view) {
   else loadClaims();
 }
 
+function renderBulkBar() {
+  const bar = document.getElementById("bulk-bar");
+  const d = state.claimsData;
+  const ids = [...state.selected];
+  if (!d || !ids.length) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.replaceChildren(
+    el("span", {}, `${ids.length} selected`),
+    el("div", { className: "actions" },
+      el("button", {
+        type: "button",
+        onclick: () => {
+          d.claims.forEach((c) => state.selected.add(c.id));
+          renderDelays();
+        },
+      }, "Select page"),
+      el("button", {
+        type: "button",
+        onclick: () => { state.selected.clear(); renderDelays(); },
+      }, "Clear"),
+      el("button", {
+        type: "button",
+        className: "primary",
+        onclick: async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const res = await api("api/claims/bulk-ignore", { ids });
+            state.selected.clear();
+            showToast(`Ignored ${res.updated} claim${res.updated === 1 ? "" : "s"}`);
+            await loadClaims();
+          } catch (err) {
+            btn.disabled = false;
+            showToast(err.message, true);
+          }
+        },
+      }, `Ignore selected (${ids.length})`)
+    )
+  );
+}
+
 function renderDelays() {
   const d = state.claimsData;
   if (!d) return;
 
-  document.getElementById("last-scan").textContent = d.last_scan
-    ? `Last scan ${d.last_scan.replace("T", " ")}`
-    : "Not scanned yet";
+  const scanParts = [
+    d.last_scan ? `Last scan ${d.last_scan.replace("T", " ")}` : "Not scanned yet",
+    d.last_archive_date ? `Latest archive ${d.last_archive_date}` : null,
+  ].filter(Boolean);
+  document.getElementById("last-scan").textContent = scanParts.join(" · ");
+
+  const healthBanner = document.getElementById("health-banner");
+  if (d.last_scan_error) {
+    healthBanner.replaceChildren(el("span", {}, `Last scan warning: ${d.last_scan_error}`));
+    healthBanner.classList.remove("hidden");
+  } else {
+    healthBanner.classList.add("hidden");
+  }
+
+  const onboard = document.getElementById("onboarding-banner");
+  if (!d.has_routes) {
+    onboard.replaceChildren(
+      el("span", {}, "No commute routes configured yet. Add your first route in Settings to start tracking delays."),
+      el("button", { className: "primary", onclick: () => setView("settings") }, "Open Settings")
+    );
+    onboard.classList.remove("hidden");
+  } else {
+    onboard.classList.add("hidden");
+  }
 
   const stats = document.getElementById("stats");
   stats.replaceChildren(
@@ -744,7 +895,7 @@ function renderDelays() {
     ...[...STATUSES, ["all", "All"]].map(([value, label]) =>
       el("button", {
         className: value === state.status ? "active" : "",
-        onclick: () => { state.status = value; state.page = 1; loadClaims(); },
+        onclick: () => { state.status = value; state.page = 1; state.selected.clear(); loadClaims(); },
       }, `${label} (${d.counts[value] || 0})`)
     )
   );
@@ -761,7 +912,8 @@ function renderDelays() {
     ...d.filters.stations.map((s) => el("option", { value: s, selected: s === state.station }, s))
   );
 
-  document.getElementById("filter-clear").classList.toggle("hidden", !state.line && !state.station);
+  document.getElementById("filter-clear").classList.toggle("hidden", !state.line && !state.station && !state.q);
+  renderBulkBar();
 
   const list = document.getElementById("list");
   list.replaceChildren(
@@ -812,6 +964,26 @@ function claimCard(claim) {
   const metaItems = [el("span", {}, `Aimed arrival ${claim.arr_local}`), deadlineEl];
   if (claim.note) metaItems.push(el("span", {}, claim.note));
   if (claim.case_number) metaItems.push(el("span", { className: "pill id-tag" }, claim.case_number));
+  if (claim.status === "submitted" && claim.submitted_at) {
+    const waited = daysSince(claim.submitted_at);
+    if (waited >= 42) {
+      metaItems.push(el("span", { className: "pill warn" }, `No reply (${Math.floor(waited / 7)}w)`));
+    } else {
+      metaItems.push(el("span", {}, `Submitted ${claim.submitted_at}`));
+    }
+  }
+
+  const check = el("input", {
+    type: "checkbox",
+    className: "claim-check",
+    checked: state.selected.has(claim.id),
+    "aria-label": `Select ${claim.operating_date} ${claim.dep_local} ${claim.line}`,
+    onchange: () => {
+      if (check.checked) state.selected.add(claim.id);
+      else state.selected.delete(claim.id);
+      renderBulkBar();
+    },
+  });
 
   const status = el("select", {},
     ...STATUSES.map(([value, label]) => el("option", { value, selected: value === claim.status }, label)));
@@ -839,6 +1011,29 @@ function claimCard(claim) {
   caseNumber.onkeydown = onEnter;
   paid.onkeydown = onEnter;
 
+  const copyBtn = el("button", {
+    type: "button",
+    className: "ghost",
+    onclick: async () => {
+      const summary = [
+        `Date: ${claim.operating_date}`,
+        `Route: ${claim.from_name} -> ${claim.to_name} (${claim.line})`,
+        `Planned departure: ${claim.dep_local}, aimed arrival: ${claim.arr_local}`,
+        claim.kind === "cancelled"
+          ? `Status: Cancelled${claim.delay_minutes ? ` (+${claim.delay_minutes} min)` : ""}`
+          : `Status: Delayed +${claim.delay_minutes} min`,
+        claim.note ? `Note: ${claim.note}` : null,
+        `Claim deadline: ${claim.deadline}`,
+      ].filter(Boolean).join("\n");
+      try {
+        await copyText(summary);
+        showToast("Claim summary copied");
+      } catch {
+        showToast("Could not copy to clipboard", true);
+      }
+    },
+  }, "Copy");
+
   const quickToggle = claim.status === "ignored"
     ? el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "unclaimed" }, cardEl) }, "Restore")
     : el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "ignored" }, cardEl) }, "Ignore");
@@ -846,15 +1041,17 @@ function claimCard(claim) {
   cardEl.append(
     el("div", { className: "claim-top" },
       el("div", { className: "claim-left" },
+        check,
         lineBadge(claim.line),
         el("span", { className: "route-title" }, `${claim.from_name} → ${claim.to_name}`),
         el("span", { className: "when" }, `${claim.operating_date} · ${claim.dep_local}`)),
       el("div", { className: "claim-right" }, outcome, late)),
     el("div", { className: "claim-meta" }, ...metaItems),
     el("div", { className: "actions" },
-      el("a", { className: "btn-primary", href: claim.claim_url, target: "_blank", rel: "noopener" }, "Open Vy form"),
+      el("a", { className: "btn-primary", href: claim.claim_url, target: "_blank", rel: "noopener noreferrer" }, "Open Vy form"),
       status, caseNumber, paid,
       el("button", { onclick: () => commit() }, "Save"),
+      copyBtn,
       quickToggle));
   return cardEl;
 }
@@ -964,6 +1161,23 @@ function renderStats() {
         el("span", { style: "text-align: right; font-variant-numeric: tabular-nums; font-weight: 600;" }, String(d.count)));
     })
   );
+
+  const hoursBox = document.getElementById("stats-hours");
+  if (!s.by_hour || !s.by_hour.length) {
+    hoursBox.replaceChildren(el("div", { className: "empty" }, "No departure hour data yet."));
+  } else {
+    const maxHr = Math.max(1, ...s.by_hour.map((h) => h.count));
+    hoursBox.replaceChildren(
+      ...s.by_hour.map((h) => {
+        const fill = el("div", { className: "bar-fill" });
+        fill.style.width = `${Math.round((h.count / maxHr) * 100)}%`;
+        return el("div", { className: "bar-row wide", title: `${h.cancelled} cancelled, ${h.delayed} delayed` },
+          el("span", { className: "muted" }, h.hour),
+          el("div", { className: "bar-track" }, fill),
+          el("span", { style: "text-align: right; font-variant-numeric: tabular-nums; font-weight: 600;" }, String(h.count)));
+      })
+    );
+  }
 }
 
 function updatePriceHint() {
@@ -1000,14 +1214,18 @@ function renderRoutes() {
   const list = document.getElementById("route-list");
   list.replaceChildren(
     ...(s.trips.length
-      ? s.trips.map((trip, idx) => {
+      ? s.trips.map((trip) => {
+          const rKey = routeKey(trip);
+          const rowEl = el("div", { className: "route-row" + (trip.enabled ? "" : " disabled") });
           const cb = el("input", {
             type: "checkbox",
             checked: trip.enabled,
+            "aria-label": `Enable ${trip.from_name} to ${trip.to_name}`,
             onchange: () => {
               const enabled = cb.checked;
+              rowEl.classList.add("is-loading");
               saveSettings(
-                (cur) => ({ ...cur, trips: cur.trips.map((t, i) => (i === idx ? { ...t, enabled } : t)) }),
+                (cur) => ({ ...cur, trips: cur.trips.map((t) => (routeKey(t) === rKey ? { ...t, enabled } : t)) }),
                 enabled ? `Enabled ${trip.name}` : `Paused ${trip.name}`,
                 true,
               );
@@ -1016,15 +1234,16 @@ function renderRoutes() {
           const removeBtn = el("button", {
             className: "danger-text",
             onclick: () => {
+              rowEl.classList.add("is-loading");
               saveSettings(
-                (cur) => ({ ...cur, trips: cur.trips.filter((_, i) => i !== idx) }),
+                (cur) => ({ ...cur, trips: cur.trips.filter((t) => routeKey(t) !== rKey) }),
                 `Removed ${trip.name}`,
                 true,
               );
             },
           }, "Remove");
 
-          return el("div", { className: "route-row" + (trip.enabled ? "" : " disabled") },
+          rowEl.append(
             el("div", { className: "route-info" },
               cb,
               el("div", {},
@@ -1032,6 +1251,7 @@ function renderRoutes() {
                 el("div", { className: "nsr-sub" }, `${trip.from_nsr} → ${trip.to_nsr}`)),
               ...(trip.lines.length ? trip.lines.map(lineBadge) : [el("span", { className: "pill none" }, "All Vy lines")])),
             removeBtn);
+          return rowEl;
         })
       : [el("div", { className: "empty" }, "No routes configured yet. Add one below.")])
   );
@@ -1172,6 +1392,12 @@ document.getElementById("nav-delays").onclick = () => setView("delays");
 document.getElementById("nav-stats").onclick = () => setView("stats");
 document.getElementById("nav-settings").onclick = () => setView("settings");
 
+let qTimer;
+document.getElementById("filter-q").oninput = (e) => {
+  clearTimeout(qTimer);
+  const val = e.target.value.trim();
+  qTimer = setTimeout(() => { state.q = val; state.page = 1; loadClaims(); }, 220);
+};
 document.getElementById("filter-line").onchange = (e) => {
   state.line = e.target.value; state.page = 1; loadClaims();
 };
@@ -1179,10 +1405,85 @@ document.getElementById("filter-station").onchange = (e) => {
   state.station = e.target.value; state.page = 1; loadClaims();
 };
 document.getElementById("filter-clear").onclick = () => {
-  state.line = ""; state.station = ""; state.page = 1; loadClaims();
+  state.line = ""; state.station = ""; state.q = ""; state.page = 1;
+  document.getElementById("filter-q").value = "";
+  loadClaims();
 };
 
 document.getElementById("s-price").oninput = updatePriceHint;
+
+document.getElementById("test-notify").onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.replaceChildren(el("span", { className: "btn-inline" }, el("span", { className: "spinner" }), el("span", {}, "Sending...")));
+  try {
+    await api("api/test-notify", { notify_service: document.getElementById("s-notify").value.trim() });
+    showToast("Test notification sent");
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Test";
+  }
+};
+
+let backfillPollTimer = null;
+let wasBackfilling = false;
+async function pollScanStatus() {
+  clearTimeout(backfillPollTimer);
+  const box = document.getElementById("backfill-status");
+  const b30 = document.getElementById("backfill-30");
+  const b90 = document.getElementById("backfill-90");
+  try {
+    const st = await api("api/scan-status");
+    if (st.running) {
+      wasBackfilling = true;
+      b30.disabled = true;
+      b90.disabled = true;
+      const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
+      const fill = el("div", { className: "progress-fill" });
+      fill.style.width = `${pct}%`;
+      box.replaceChildren(
+        el("div", { className: "claim-top" },
+          el("span", { className: "btn-inline" }, el("span", { className: "spinner" }), el("span", {}, `Running ${st.mode || "scan"}: ${st.done}/${st.total} days`)),
+          el("span", { className: "muted" }, `${st.added} new`)),
+        el("div", { className: "progress-track" }, fill)
+      );
+      box.classList.remove("hidden");
+      backfillPollTimer = setTimeout(pollScanStatus, 1000);
+    } else {
+      b30.disabled = false;
+      b90.disabled = false;
+      if (wasBackfilling) {
+        wasBackfilling = false;
+        const msg = st.error
+          ? `Finished with warnings (${st.added} new): ${st.error}`
+          : `Backfill complete: ${st.added} new delay${st.added === 1 ? "" : "s"} added`;
+        box.replaceChildren(el("div", { className: "muted" }, msg));
+        box.classList.remove("hidden");
+        showToast(st.error ? "Backfill finished with warnings" : `Backfill added ${st.added} delays`, Boolean(st.error));
+        state.claimsData = null;
+        state.statsData = null;
+      }
+    }
+  } catch {
+    b30.disabled = false;
+    b90.disabled = false;
+  }
+}
+
+async function triggerBackfill(days) {
+  try {
+    await api("api/backfill", { days });
+    wasBackfilling = true;
+    pollScanStatus();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+document.getElementById("backfill-30").onclick = () => triggerBackfill(30);
+document.getElementById("backfill-90").onclick = () => triggerBackfill(90);
 
 document.getElementById("save-general").onclick = async (e) => {
   const btn = e.currentTarget;

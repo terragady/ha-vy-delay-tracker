@@ -1,0 +1,240 @@
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from datetime import date
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+sys.path.insert(0, str(APP_DIR))
+
+import scan  # noqa: E402
+
+HEADER = (
+    "recordedAtTime,lineRef,directionRef,operatingDate,dayOfTheWeek,serviceJourneyId,"
+    "datedServiceJourneyId,operatorRef,vehicleMode,extraJourney,journeyCancellation,"
+    "stopPointRef,sequenceNr,stopPointName,originName,destinationName,extraCall,"
+    "stopCancellation,estimated,aimedArrivalTime,arrivalTime,aimedDepartureTime,"
+    "departureTime,dataSource,dataSourceName"
+)
+
+
+def make_csv(rows):
+    return "\n".join([HEADER, *rows])
+
+
+def row(
+    jid,
+    line,
+    seq,
+    stop,
+    op_date="2026-12-23",
+    aim_arr="",
+    arr="",
+    aim_dep="",
+    dep="",
+    j_cancel="false",
+    s_cancel="false",
+):
+    return (
+        f"2026-12-23 23:00:00 UTC,VYG:Line:{line},0,{op_date},3,{jid},{op_date}:{jid},"
+        f"VYG:Operator:VY,rail,false,{j_cancel},NSR:Quay:{seq},{seq},{stop},,,false,"
+        f"{s_cancel},false,{aim_arr},{arr},{aim_dep},{dep},VYG,Vygruppen"
+    )
+
+
+TRIP_KL = {
+    "name": "Kløfta to Lysaker",
+    "from_name": "Kløfta",
+    "from_nsr": "NSR:StopPlace:58964",
+    "to_name": "Lysaker",
+    "to_nsr": "NSR:StopPlace:58856",
+    "lines": ["R13", "R13x"],
+}
+
+
+class ScanTests(unittest.TestCase):
+    def test_delay_threshold_and_seconds_truncation(self):
+        csv_text = make_csv([
+            # Exactly 30m59s -> truncated to 30m -> NOT qualifying
+            row("J1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:14:00 UTC"),
+            row("J1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 07:55:00 UTC", arr="2026-12-23 08:25:59 UTC"),
+            row("J1", "R13", 3, "Drammen stasjon"),
+            # 31m00s -> qualifying
+            row("J2", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:44:00 UTC"),
+            row("J2", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 08:25:00 UTC", arr="2026-12-23 08:56:00 UTC"),
+            row("J2", "R13", 3, "Drammen stasjon"),
+        ])
+        hits = scan.find_qualifying(scan.group_journeys(csv_text), TRIP_KL)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["dep_local"], "07:44")
+        self.assertEqual(hits[0]["delay_minutes"], 31)
+        self.assertEqual(hits[0]["final_stop"], "Drammen")
+
+    def test_cancellation_with_replacement_and_no_later_train(self):
+        csv_text = make_csv([
+            # Cancelled 07:14, next train arrives 32 min after aimed 07:55 -> qualifies
+            row("C1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:14:00 UTC", j_cancel="TRUE"),
+            row("C1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 07:55:00 UTC", j_cancel="TRUE"),
+            row("N1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:44:00 UTC"),
+            row("N1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 08:25:00 UTC", arr="2026-12-23 08:27:00 UTC"),
+            # Cancelled 23:14 with no later train -> qualifies with delay_minutes=None
+            row("C2", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 23:14:00 UTC", s_cancel="true"),
+            row("C2", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 23:55:00 UTC", s_cancel="true"),
+        ])
+        hits = scan.find_qualifying(scan.group_journeys(csv_text), TRIP_KL)
+        by_dep = {h["dep_local"]: h for h in hits}
+        self.assertEqual(set(by_dep), {"07:14", "23:14"})
+        self.assertEqual(by_dep["07:14"]["delay_minutes"], 32)
+        self.assertIn("Replacement R13 07:44", by_dep["07:14"]["note"])
+        self.assertIsNone(by_dep["23:14"]["delay_minutes"])
+        self.assertEqual(by_dep["23:14"]["note"], "No later train that day")
+
+    def test_empty_lines_matches_all_vy_lines_and_skips_bad_rows(self):
+        csv_text = make_csv([
+            row("BAD", "R13", "not-an-int", "Kløfta stasjon", aim_dep="not-a-time"),
+            row("J3", "RE30", 1, "Kløfta stasjon", aim_dep="2026-12-23 10:00:00 UTC"),
+            row("J3", "RE30", 2, "Lysaker stasjon", aim_arr="2026-12-23 10:40:00 UTC", arr="2026-12-23 11:20:00 UTC"),
+        ])
+        trip_any = {**TRIP_KL, "lines": []}
+        hits = scan.find_qualifying(scan.group_journeys(csv_text), trip_any)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["line"], "RE30")
+        self.assertEqual(hits[0]["delay_minutes"], 40)
+
+    def test_dst_spring_forward_and_overnight_claim_url(self):
+        t1 = scan.local_time("2026-03-29 01:50:00 UTC")
+        t2 = scan.local_time("2026-03-29 03:20:00 UTC")
+        self.assertEqual(scan.minutes_between(t2, t1), 30)
+
+        url = scan.claim_url(
+            {
+                "from_name": "Oslo S",
+                "from_nsr": "NSR:StopPlace:59872",
+                "to_name": "Kløfta",
+                "to_nsr": "NSR:StopPlace:58964",
+                "operating_date": "2026-12-23",
+                "dep_local": "00:14",
+                "dep_utc": "2026-12-23T23:14Z",
+                "line": "R13",
+                "final_stop": "Dal",
+            },
+            contact_name="Ola Nordmann",
+            contact_email="ola@example.no",
+            bank_account="12345678901",
+        )
+        self.assertIn("ticketInputType=MANUAL", url)
+        self.assertIn("manualJourneyInfo.date=2026-12-24", url)
+        self.assertIn("departureList=R13-2026-12-23T23%3A14Z-Dal", url)
+        self.assertIn("bankDetails.accountType=NORWEGIAN", url)
+        self.assertIn("bankDetails.norwegianAccountNumber=12345678901", url)
+
+
+class AppApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        Path(cls.tmp.name, "options.json").write_text(json.dumps({"pass_price": 2400, "trips": []}))
+        os.environ["DATA_DIR"] = cls.tmp.name
+        import main  # noqa: E402
+
+        cls.main = main
+        cls.srv = main.ThreadingHTTPServer(("127.0.0.1", 0), main.Handler)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.main.db.close()
+        cls.tmp.cleanup()
+
+    def get(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/{path}") as r:
+            return r.status, r.read()
+
+    def post(self, path, body):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/{path}",
+            json.dumps(body).encode(),
+            {"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+
+    def test_validation_and_notify_not_lost_when_unset(self):
+        # Invalid notify service rejected
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post("api/settings", {"scan_time": "08:00", "pass_price": 0, "notify_service": "../bad", "trips": []})
+        self.assertEqual(ctx.exception.code, 400)
+
+        # Insert unclaimed claim while notify_service is empty -> notified MUST stay 0
+        with self.main.db_lock:
+            with self.main.db:
+                self.main.db.execute(
+                    "INSERT INTO claims (key,trip,from_name,from_nsr,to_name,to_nsr,line,operating_date,dep_local,dep_utc,arr_local,final_stop,kind,delay_minutes,note) "
+                    "VALUES ('k1','Kløfta to Lysaker','Kløfta','NSR:StopPlace:58964','Lysaker','NSR:StopPlace:58856','R13','2026-12-23','07:44','2026-12-23T06:44Z','08:25','Drammen','delay',45,'')"
+                )
+                self.main.db.execute(
+                    "INSERT INTO claims (key,trip,from_name,from_nsr,to_name,to_nsr,line,operating_date,dep_local,dep_utc,arr_local,final_stop,kind,delay_minutes,note) "
+                    "VALUES ('k2','Kløfta to Lysaker','Kløfta','NSR:StopPlace:58964','Lysaker','NSR:StopPlace:58856','R13','2026-12-22','16:14','2026-12-22T15:14Z','16:55','Drammen','cancelled',62,'Repl')"
+                )
+        self.main.notify_new_claims()
+        row_k1 = self.main.db.execute("SELECT id, notified FROM claims WHERE key = 'k1'").fetchone()
+        self.assertEqual(row_k1["notified"], 0)
+
+        # Submit k1 -> sets submitted_at; unknown id -> 404; negative paid -> 400
+        self.post(f"api/claims/{row_k1['id']}", {"status": "submitted", "case_number": "VY-999", "paid_nok": ""})
+        sub = self.main.db.execute("SELECT submitted_at, case_number FROM claims WHERE id = ?", (row_k1["id"],)).fetchone()
+        self.assertTrue(sub["submitted_at"])
+        self.assertEqual(sub["case_number"], "VY-999")
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post("api/claims/99999", {"status": "ignored"})
+        self.assertEqual(ctx.exception.code, 404)
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post(f"api/claims/{row_k1['id']}", {"status": "paid", "paid_nok": -5})
+        self.assertEqual(ctx.exception.code, 400)
+
+        # Search by claim ID
+        _, raw = self.get("api/claims?status=all&q=VY-999")
+        found = json.loads(raw)
+        self.assertEqual(found["total"], 1)
+        self.assertEqual(found["claims"][0]["case_number"], "VY-999")
+
+        # Bulk ignore k2
+        row_k2 = self.main.db.execute("SELECT id FROM claims WHERE key = 'k2'").fetchone()
+        _, bulk = self.post("api/claims/bulk-ignore", {"ids": [row_k2["id"]]})
+        self.assertEqual(bulk["updated"], 1)
+
+        # CSV export & departure-hour stats
+        status, csv_bytes = self.get("api/claims.csv")
+        self.assertEqual(status, 200)
+        self.assertIn("VY-999", csv_bytes.decode("utf-8"))
+
+        _, stats_raw = self.get("api/stats")
+        stats = json.loads(stats_raw)
+        self.assertEqual([h["hour"] for h in stats["by_hour"]], ["07:00", "16:00"])
+
+    def test_frontend_js_syntax(self):
+        html = (APP_DIR / "static" / "index.html").read_text()
+        start = html.index("<script>") + len("<script>")
+        end = html.rindex("</script>")
+        try:
+            proc = subprocess.run(["node", "--check"], input=html[start:end], text=True, capture_output=True)
+        except FileNotFoundError:
+            self.skipTest("node not installed")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Added automatic catch-up scanning (up to 14 days after downtime), background 30/90-day backfill with live progress bar, scan health banner, and a **Test notification** button in Settings.
+- Added claim search (claim ID, route, date), bulk Ignore checkboxes, **Copy** claim summary button, **Download CSV** export, `submitted_at` aging badges (6+ weeks without reply), and **By departure hour** stats.
+- Reliability & safety fixes: prevented lost notifications when no notify service is set, added clean `SIGTERM` shutdown, hardened scheduler loop and malformed CSV row handling, fixed route toggle/remove index race, added Settings initial-load retry card, tightened API validation, added `panel_admin: true` and `noreferrer`.
+- Public-ready defaults: fresh installs now start with an empty route list and an onboarding prompt (existing databases keep their routes untouched). Added automated CSV fixture tests and GitHub Actions CI + GHCR build workflow.
+
 ## 0.3.3
 
 - Auto-suggests direct Vy train lines from Entur when adding a route (clickable line chips).

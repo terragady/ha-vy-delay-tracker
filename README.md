@@ -32,8 +32,9 @@ Under Vy's terms for regional/local trains (including commuters riding Vy trains
 ## Data and privacy
 
 - Delay data comes from [Entur's public SIRI-ET archive](https://data.entur.no/) licensed under NLOD (Norwegian Licence for Open Government Data).
-- All claims and settings stay locally on your Home Assistant machine in `/data/claims.db`.
-- Bank account autofill is optional (blank by default), stored locally in `/data/claims.db`, and never sent in push notifications. If entered, it is passed in the Vy form URL when you click **Open Vy form**.
+- All claims and settings stay locally on your Home Assistant machine in `/data/claims.db` (included in HA add-on backups).
+- Bank account autofill is optional (blank by default), stored locally in `/data/claims.db`, and never sent in push notifications. If entered, it is passed in the Vy form URL when you click **Open Vy form** (which appears in browser history).
+- Note: Vy's form prefill uses query parameters observed on vy.no rather than an official API; if Vy changes the form layout, each card also includes a **Copy** button to paste trip details manually.
 
 ## License
 
