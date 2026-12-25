@@ -19,6 +19,18 @@ import scan
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+def load_version():
+    for candidate in (Path(__file__).parent / "config.yaml", Path(__file__).resolve().parents[1] / "config.yaml"):
+        if candidate.exists():
+            m = re.search(r'^version:\s*["\']?([^"\'\s]+)["\']?', candidate.read_text(), re.M)
+            if m:
+                return m.group(1)
+    return "dev"
+
+
+APP_VERSION = load_version()
 STATUSES = ("unclaimed", "submitted", "paid", "no_compensation", "ignored")
 LOOKBACK_DAYS = 3
 MAX_CATCHUP_DAYS = 14
@@ -795,7 +807,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/scan-status":
             self.reply({**get_scan_state(), **scan_health()})
         elif path == "/api/settings":
-            self.reply({"settings": get_settings(), "notify_services": list_notify_services()})
+            self.reply({"settings": get_settings(), "notify_services": list_notify_services(), "version": APP_VERSION})
         elif path == "/api/stations":
             q = params.get("q", [""])[0]
             try:

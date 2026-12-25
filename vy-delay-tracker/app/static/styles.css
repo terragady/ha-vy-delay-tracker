@@ -292,11 +292,9 @@ a.btn-primary {
   display: grid;
   gap: 10px;
   padding: 15px 18px;
-  border-left: 3px solid var(--border-strong);
+  transition: border-color 0.14s;
 }
-.claim.kind-delay { border-left-color: var(--danger); }
-.claim.kind-cancelled { border-left-color: var(--cancel); }
-.claim.is-paid { border-left-color: var(--ok); }
+.claim:hover { border-color: var(--border-strong); }
 
 .claim-top {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
@@ -521,6 +519,17 @@ table.stats-table th.num, table.stats-table td.num { text-align: right; }
 .mini-stat { background: var(--input-bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 11px 13px; }
 .mini-stat .k { font-size: 12px; color: var(--muted); }
 .mini-stat .v { font-size: 19px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+.settings-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
 
 /* States & Toast */
 .empty { color: var(--muted); padding: 36px 16px; text-align: center; font-size: 13.5px; }

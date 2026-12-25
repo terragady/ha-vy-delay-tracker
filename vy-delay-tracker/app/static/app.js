@@ -33,6 +33,7 @@ const state = {
   claimsData: null,
   statsData: null,
   settings: null,
+  version: "",
   notifyServices: [],
   addFrom: null,
   addTo: null,
@@ -69,6 +70,24 @@ function daysUntil(isoDate) {
   const now = new Date();
   now.setHours(0, 0, 0, 0);
   return Math.round((target - now) / 86400000);
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatShortDate(isoDate) {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return isoDate;
+  return `${d} ${MONTHS[m - 1]}`;
+}
+
+function formatScanTime(isoTs) {
+  if (!isoTs) return "Not checked yet";
+  const m = isoTs.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  if (!m) return `Checked ${isoTs}`;
+  const [, dayStr, hm] = m;
+  const diff = daysUntil(dayStr);
+  const when = diff === 0 ? "today" : diff === -1 ? "yesterday" : formatShortDate(dayStr);
+  return `Checked ${when} at ${hm}`;
 }
 
 function daysSince(isoDate) {
@@ -207,6 +226,7 @@ async function loadSettings() {
     const data = await api("api/settings");
     if (reqId !== settingsReqId) return;
     state.settings = data.settings;
+    state.version = data.version || "";
     state.notifyServices = data.notify_services || [];
     loader.classList.add("hidden");
     content.classList.remove("hidden", "is-loading");
@@ -323,11 +343,13 @@ function renderDelays() {
   const d = state.claimsData;
   if (!d) return;
 
+  const scanEl = document.getElementById("last-scan");
   const scanParts = [
-    d.last_scan ? `Last scan ${d.last_scan.replace("T", " ")}` : "Not scanned yet",
-    d.last_archive_date ? `Archive ${d.last_archive_date}` : null,
+    formatScanTime(d.last_scan),
+    d.last_archive_date ? `data through ${formatShortDate(d.last_archive_date)}` : null,
   ].filter(Boolean);
-  document.getElementById("last-scan").textContent = scanParts.join(" · ");
+  scanEl.textContent = scanParts.join(" · ");
+  scanEl.title = d.last_scan ? `Last Entur archive check: ${d.last_scan}` : "";
 
   const healthBanner = document.getElementById("health-banner");
   if (d.last_scan_error) {
@@ -458,8 +480,7 @@ function claimCard(claim) {
   const caseNumber = el("input", { className: "claim-id", placeholder: "Vy claim ID", "aria-label": "Vy claim ID", value: claim.case_number });
   const paid = el("input", { className: "paid", placeholder: "Paid NOK", "aria-label": "Paid NOK", type: "number", step: "0.01", min: "0", value: claim.paid_nok ?? "" });
 
-  const kindClass = claim.status === "paid" ? "is-paid" : `kind-${claim.kind}`;
-  const cardEl = el("div", { className: `card claim ${kindClass}` });
+  const cardEl = el("div", { className: "card claim" });
 
   const commit = (chosenStatus) => {
     let nextStatus = chosenStatus ?? status.value;
@@ -668,6 +689,7 @@ function renderSettings() {
   document.getElementById("s-name").value = s.contact_name || "";
   document.getElementById("s-email").value = s.contact_email || "";
   document.getElementById("s-bank").value = s.bank_account || "";
+  document.getElementById("app-version").textContent = state.version ? `Vy Delay Tracker v${state.version}` : "Vy Delay Tracker";
   updatePriceHint();
   renderRoutes();
 }

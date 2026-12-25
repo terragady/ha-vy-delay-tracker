@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Removed colored left stripe from delay cards for a cleaner uniform border.
+- Formatted the header timestamp in plain language (e.g. `Checked yesterday at 15:25 · data through 23 Dec`).
+- Displayed the running add-on version at the bottom of the Settings tab.
+
 ## 0.4.1
 
 - Split frontend into clean `index.html`, `styles.css`, and `app.js` with `Cache-Control: no-cache` so updates show up immediately.
