@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Enabled pre-built multi-arch Docker images (`ghcr.io/terragady/vy-delay-tracker-{arch}`) for faster installs and updates.
+
 ## 0.4.2
 
 - Removed colored left stripe from delay cards for a cleaner uniform border.

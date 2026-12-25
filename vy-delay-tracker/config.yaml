@@ -1,8 +1,9 @@
 name: Vy Delay Tracker
-version: "0.4.2"
+version: "0.4.3"
 slug: vy_delay_tracker
 description: Finds Vy train delays and cancellations that qualify for compensation and tracks your claims.
 url: https://github.com/terragady/ha-vy-delay-tracker
+image: ghcr.io/terragady/vy-delay-tracker-{arch}
 arch:
   - aarch64
   - amd64
