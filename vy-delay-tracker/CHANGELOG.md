@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Added a **Reset claims history** button in Settings with a confirmation dialog (clears saved delays and payout history while preserving settings and tracked routes).
+
 ## 0.4.4
 
 - Fixed UTC to Oslo local time conversion for Entur's v2 SIRI-ET daily archive (displayed departure/arrival times and pre-filled Vy claim links were previously 1 hour early in winter / 2 hours in summer).

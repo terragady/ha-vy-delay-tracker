@@ -975,6 +975,39 @@ async function triggerBackfill(days) {
 document.getElementById("backfill-30").onclick = () => triggerBackfill(30);
 document.getElementById("backfill-90").onclick = () => triggerBackfill(90);
 
+const resetModal = document.getElementById("reset-modal");
+const closeResetModal = () => resetModal.classList.add("hidden");
+document.getElementById("reset-db-btn").onclick = () => resetModal.classList.remove("hidden");
+document.getElementById("reset-cancel").onclick = closeResetModal;
+resetModal.onclick = (e) => { if (e.target === resetModal) closeResetModal(); };
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !resetModal.classList.contains("hidden")) closeResetModal();
+});
+document.getElementById("reset-confirm").onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  btn.replaceChildren(el("span", { className: "btn-inline" }, el("span", { className: "spinner" }), el("span", {}, "Resetting...")));
+  try {
+    const res = await api("api/claims/reset", {});
+    state.claimsData = null;
+    state.statsData = null;
+    state.selected.clear();
+    state.line = "";
+    state.station = "";
+    state.q = "";
+    state.page = 1;
+    document.getElementById("filter-q").value = "";
+    document.getElementById("last-scan").textContent = "Not checked yet";
+    closeResetModal();
+    showToast(`Cleared ${res.deleted} claim${res.deleted === 1 ? "" : "s"}`);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Delete all claims";
+  }
+};
+
 document.getElementById("save-general").onclick = async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;

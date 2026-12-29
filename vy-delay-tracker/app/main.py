@@ -949,6 +949,23 @@ class Handler(BaseHTTPRequestHandler):
             set_meta("settings", json.dumps(validated))
             return self.reply({"ok": True, "settings": validated})
 
+        if path == "/api/claims/reset":
+            if not scan_lock.acquire(blocking=False):
+                return self.reply({"error": "Cannot reset while a scan is running"}, status=409)
+            try:
+                today_iso = datetime.now(scan.OSLO).date().isoformat()
+                with db_lock:
+                    with db:
+                        cur = db.execute("DELETE FROM claims")
+                        db.execute(
+                            "DELETE FROM meta WHERE key IN ('last_scan', 'last_archive_date', 'last_scan_error', 'last_scanned_day')"
+                        )
+                        # Keep today marked scanned so the scheduler does not re-import old days right away.
+                        db.execute("INSERT OR REPLACE INTO meta VALUES ('last_scan_date', ?)", (today_iso,))
+                return self.reply({"ok": True, "deleted": cur.rowcount})
+            finally:
+                scan_lock.release()
+
         if path == "/api/claims/bulk-ignore":
             raw_ids = payload.get("ids")
             if not isinstance(raw_ids, list) or not raw_ids or len(raw_ids) > 200:

@@ -233,6 +233,14 @@ class AppApiTests(unittest.TestCase):
         stats = json.loads(stats_raw)
         self.assertEqual([h["hour"] for h in stats["by_hour"]], ["07:00", "16:00"])
 
+        # Reset claims history preserves settings and clears claims
+        _, reset_res = self.post("api/claims/reset", {})
+        self.assertEqual(reset_res["deleted"], 2)
+        _, after_raw = self.get("api/claims?status=all")
+        self.assertEqual(json.loads(after_raw)["total"], 0)
+        _, settings_raw = self.get("api/settings")
+        self.assertEqual(json.loads(settings_raw)["settings"]["pass_price"], 2400)
+
     def test_v1_to_v2_utc_migration(self):
         # Test migration directly on the shared DB using a temporary row and cleaning up
         with self.main.db_lock:

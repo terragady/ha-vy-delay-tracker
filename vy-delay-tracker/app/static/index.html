@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vy Delays</title>
-<link rel="stylesheet" href="styles.css?v=0.4.4">
+<link rel="stylesheet" href="styles.css?v=0.4.5">
 </head>
 <body>
 <div class="wrap">
@@ -198,6 +198,16 @@
         </div>
       </div>
 
+      <div class="card">
+        <div class="backfill-row">
+          <div>
+            <h2 style="margin-bottom: 4px;">Reset claims history</h2>
+            <div class="muted">Delete all saved delays, claim IDs, and payout history. Your settings and tracked routes are kept.</div>
+          </div>
+          <button id="reset-db-btn" class="danger" type="button">Reset history</button>
+        </div>
+      </div>
+
       <div class="settings-footer">
         <span id="app-version"></span>
         <span>Entur SIRI-ET (VYG)</span>
@@ -205,8 +215,21 @@
     </div>
   </section>
 </div>
+
+<div class="modal-backdrop hidden" id="reset-modal" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
+  <div class="modal">
+    <h2 id="reset-modal-title">Reset claims history?</h2>
+    <p>This permanently deletes all recorded delays, Vy claim IDs, and payout statistics from the database. Your settings and tracked routes will stay intact.</p>
+    <p>Today's scan stays marked done so older delays are not re-added automatically unless you run Scan now or Backfill.</p>
+    <div class="modal-actions">
+      <button id="reset-cancel" type="button">Cancel</button>
+      <button id="reset-confirm" class="danger" type="button">Delete all claims</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=0.4.4"></script>
+<script src="app.js?v=0.4.5"></script>
 </body>
 </html>
