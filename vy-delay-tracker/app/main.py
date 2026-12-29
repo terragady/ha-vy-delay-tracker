@@ -10,7 +10,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -51,6 +51,63 @@ scan_state_lock = threading.Lock()
 scan_state = {"running": False, "mode": "", "done": 0, "total": 0, "added": 0, "error": ""}
 
 
+def migrate_v1_utc_timestamps():
+    """v0.1.0-0.4.3 treated Entur v2 UTC timestamps as Oslo local time.
+    Recover the raw UTC instant from dep_utc and recompute dep_local, dep_utc, arr_local, and note."""
+    rows = db.execute("SELECT id, operating_date, dep_local, dep_utc, arr_local, note FROM claims").fetchall()
+    repl_re = re.compile(r"^(Replacement \S+ )(\d{2}:\d{2})( from .*)$")
+    updates = []
+    for r in rows:
+        if not r["dep_utc"]:
+            continue
+        try:
+            old_utc = datetime.strptime(r["dep_utc"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        # Old code did: raw.replace(tzinfo=scan.OSLO).astimezone(UTC) == old_utc
+        raw_wall = old_utc.astimezone(scan.OSLO)
+        true_dep_utc = raw_wall.replace(tzinfo=timezone.utc)
+        true_dep_local = true_dep_utc.astimezone(scan.OSLO)
+
+        new_arr_local = r["arr_local"]
+        if r["arr_local"] and len(r["arr_local"]) == 5 and r["dep_local"] and len(r["dep_local"]) == 5:
+            try:
+                ah, am = map(int, r["arr_local"].split(":"))
+                arr_utc = true_dep_utc.replace(hour=ah, minute=am)
+                if r["arr_local"] < r["dep_local"]:
+                    arr_utc += timedelta(days=1)
+                new_arr_local = arr_utc.astimezone(scan.OSLO).strftime("%H:%M")
+            except ValueError:
+                pass
+
+        new_note = r["note"]
+        if new_note:
+            m = repl_re.match(new_note)
+            if m:
+                try:
+                    rh, rm = map(int, m.group(2).split(":"))
+                    repl_utc = true_dep_utc.replace(hour=rh, minute=rm)
+                    if m.group(2) < (r["dep_local"] or ""):
+                        repl_utc += timedelta(days=1)
+                    new_note = f"{m.group(1)}{repl_utc.astimezone(scan.OSLO).strftime('%H:%M')}{m.group(3)}"
+                except ValueError:
+                    pass
+
+        updates.append((
+            true_dep_local.strftime("%H:%M"),
+            true_dep_utc.strftime("%Y-%m-%dT%H:%MZ"),
+            new_arr_local,
+            new_note,
+            r["id"],
+        ))
+
+    if updates:
+        db.executemany(
+            "UPDATE claims SET dep_local = ?, dep_utc = ?, arr_local = ?, note = ? WHERE id = ?",
+            updates,
+        )
+
+
 def init_db():
     with db_lock:
         db.executescript(
@@ -77,6 +134,11 @@ def init_db():
                 if "submitted_at" not in cols:
                     db.execute("ALTER TABLE claims ADD COLUMN submitted_at TEXT")
                 db.execute("PRAGMA user_version = 1")
+            ver = 1
+        if ver < 2:
+            with db:
+                migrate_v1_utc_timestamps()
+                db.execute("PRAGMA user_version = 2")
 
 
 init_db()

@@ -80,11 +80,11 @@ def fetch_day(day):
 
 
 def local_time(value):
-    # The aimed/arrival/departure columns are Oslo local time despite the UTC suffix.
+    # Entur's v2 SIRI-ET daily archive stores real UTC timestamps; convert to Oslo local time.
     if not value or len(value) < 19:
         return None
     try:
-        return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=OSLO)
+        return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(OSLO)
     except ValueError:
         return None
 

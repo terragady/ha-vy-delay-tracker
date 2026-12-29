@@ -63,38 +63,40 @@ class ScanTests(unittest.TestCase):
     def test_delay_threshold_and_seconds_truncation(self):
         csv_text = make_csv([
             # Exactly 30m59s -> truncated to 30m -> NOT qualifying
-            row("J1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:14:00 UTC"),
-            row("J1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 07:55:00 UTC", arr="2026-12-23 08:25:59 UTC"),
+            row("J1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 06:14:00 UTC"),
+            row("J1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 06:55:00 UTC", arr="2026-12-23 07:25:59 UTC"),
             row("J1", "R13", 3, "Drammen stasjon"),
-            # 31m00s -> qualifying
-            row("J2", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:44:00 UTC"),
-            row("J2", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 08:25:00 UTC", arr="2026-12-23 08:56:00 UTC"),
+            # 31m00s -> qualifying (06:44 UTC = 07:44 Oslo CET)
+            row("J2", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 06:44:00 UTC"),
+            row("J2", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 07:25:00 UTC", arr="2026-12-23 07:56:00 UTC"),
             row("J2", "R13", 3, "Drammen stasjon"),
         ])
         hits = scan.find_qualifying(scan.group_journeys(csv_text), TRIP_KL)
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["dep_local"], "07:44")
+        self.assertEqual(hits[0]["dep_utc"], "2026-12-23T06:44Z")
+        self.assertEqual(hits[0]["arr_local"], "08:25")
         self.assertEqual(hits[0]["delay_minutes"], 31)
         self.assertEqual(hits[0]["final_stop"], "Drammen")
 
     def test_cancellation_with_replacement_and_no_later_train(self):
         csv_text = make_csv([
-            # Cancelled 07:14, next train arrives 32 min after aimed 07:55 -> qualifies
-            row("C1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:14:00 UTC", j_cancel="TRUE"),
-            row("C1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 07:55:00 UTC", j_cancel="TRUE"),
-            row("N1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 07:44:00 UTC"),
-            row("N1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 08:25:00 UTC", arr="2026-12-23 08:27:00 UTC"),
-            # Cancelled 23:14 with no later train -> qualifies with delay_minutes=None
+            # Cancelled 07:14 Oslo (06:14 UTC), next train arrives 32 min after aimed 07:55 Oslo -> qualifies
+            row("C1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 06:14:00 UTC", j_cancel="TRUE"),
+            row("C1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 06:55:00 UTC", j_cancel="TRUE"),
+            row("N1", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 06:44:00 UTC"),
+            row("N1", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 07:25:00 UTC", arr="2026-12-23 07:27:00 UTC"),
+            # Cancelled 00:14 Oslo next day (23:14 UTC) with no later train -> qualifies with delay_minutes=None
             row("C2", "R13", 1, "Kløfta stasjon", aim_dep="2026-12-23 23:14:00 UTC", s_cancel="true"),
             row("C2", "R13", 2, "Lysaker stasjon", aim_arr="2026-12-23 23:55:00 UTC", s_cancel="true"),
         ])
         hits = scan.find_qualifying(scan.group_journeys(csv_text), TRIP_KL)
         by_dep = {h["dep_local"]: h for h in hits}
-        self.assertEqual(set(by_dep), {"07:14", "23:14"})
+        self.assertEqual(set(by_dep), {"07:14", "00:14"})
         self.assertEqual(by_dep["07:14"]["delay_minutes"], 32)
         self.assertIn("Replacement R13 07:44", by_dep["07:14"]["note"])
-        self.assertIsNone(by_dep["23:14"]["delay_minutes"])
-        self.assertEqual(by_dep["23:14"]["note"], "No later train that day")
+        self.assertIsNone(by_dep["00:14"]["delay_minutes"])
+        self.assertEqual(by_dep["00:14"]["note"], "No later train that day")
 
     def test_empty_lines_matches_all_vy_lines_and_skips_bad_rows(self):
         csv_text = make_csv([
@@ -106,12 +108,18 @@ class ScanTests(unittest.TestCase):
         hits = scan.find_qualifying(scan.group_journeys(csv_text), trip_any)
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["line"], "RE30")
+        self.assertEqual(hits[0]["dep_local"], "11:00")
         self.assertEqual(hits[0]["delay_minutes"], 40)
 
-    def test_dst_spring_forward_and_overnight_claim_url(self):
-        t1 = scan.local_time("2026-03-29 01:50:00 UTC")
-        t2 = scan.local_time("2026-03-29 03:20:00 UTC")
+    def test_dst_spring_forward_summer_cest_and_overnight_claim_url(self):
+        # 2026-03-29 00:50 UTC (01:50 CET) -> 01:20 UTC (03:20 CEST) = 30 elapsed min
+        t1 = scan.local_time("2026-03-29 00:50:00 UTC")
+        t2 = scan.local_time("2026-03-29 01:20:00 UTC")
+        self.assertEqual(t1.strftime("%H:%M"), "01:50")
+        self.assertEqual(t2.strftime("%H:%M"), "03:20")
         self.assertEqual(scan.minutes_between(t2, t1), 30)
+        # Summer CEST (+2h)
+        self.assertEqual(scan.local_time("2026-07-15 13:00:00 UTC").strftime("%H:%M"), "15:00")
 
         url = scan.claim_url(
             {
@@ -224,6 +232,32 @@ class AppApiTests(unittest.TestCase):
         _, stats_raw = self.get("api/stats")
         stats = json.loads(stats_raw)
         self.assertEqual([h["hour"] for h in stats["by_hour"]], ["07:00", "16:00"])
+
+    def test_v1_to_v2_utc_migration(self):
+        # Test migration directly on the shared DB using a temporary row and cleaning up
+        with self.main.db_lock:
+            with self.main.db:
+                self.main.db.execute("DELETE FROM claims WHERE key = 'mig1'")
+                self.main.db.execute(
+                    "INSERT INTO claims (key,trip,from_name,from_nsr,to_name,to_nsr,line,operating_date,dep_local,dep_utc,arr_local,final_stop,kind,delay_minutes,note,status) "
+                    "VALUES ('mig1','Oslo S to Kråkstad','Oslo S','NSR:StopPlace:59872','Kråkstad','NSR:StopPlace:60016','R22','2026-12-23','15:29','2026-12-23T14:29Z','15:48','Mysen','cancelled',89,'Replacement R22 17:00 from Oslo S','submitted')"
+                )
+        try:
+            with self.main.db_lock:
+                with self.main.db:
+                    self.main.migrate_v1_utc_timestamps()
+                row_m = self.main.db.execute(
+                    "SELECT dep_local, dep_utc, arr_local, note, status FROM claims WHERE key = 'mig1'"
+                ).fetchone()
+            self.assertEqual(row_m["dep_local"], "16:29")
+            self.assertEqual(row_m["dep_utc"], "2026-12-23T15:29Z")
+            self.assertEqual(row_m["arr_local"], "16:48")
+            self.assertEqual(row_m["note"], "Replacement R22 18:00 from Oslo S")
+            self.assertEqual(row_m["status"], "submitted")
+        finally:
+            with self.main.db_lock:
+                with self.main.db:
+                    self.main.db.execute("DELETE FROM claims WHERE key = 'mig1'")
 
     def test_frontend_assets_and_js_syntax(self):
         js = (APP_DIR / "static" / "app.js").read_text()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4
+
+- Fixed UTC to Oslo local time conversion for Entur's v2 SIRI-ET daily archive (displayed departure/arrival times and pre-filled Vy claim links were previously 1 hour early in winter / 2 hours in summer).
+- Added an automatic SQLite migration (`user_version = 2`) that fixes timestamps and Vy claim links on existing stored claims without losing statuses, claim IDs, or payouts.
+
 ## 0.4.3
 
 - Enabled pre-built multi-arch Docker images (`ghcr.io/terragady/vy-delay-tracker-{arch}`) for faster installs and updates.
