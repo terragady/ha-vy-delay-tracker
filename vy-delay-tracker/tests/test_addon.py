@@ -98,6 +98,40 @@ class ScanTests(unittest.TestCase):
         self.assertIsNone(by_dep["00:14"]["delay_minutes"])
         self.assertEqual(by_dep["00:14"]["note"], "No later train that day")
 
+    def test_partial_cancellation_notes(self):
+        csv_text = make_csv([
+            # Short-turned: Lysaker ran, cancelled from Kløfta to Dal
+            row("P1", "R13", 1, "Lysaker stasjon", aim_dep="2026-12-23 15:31:00 UTC"),
+            row("P1", "R13", 2, "Kløfta stasjon", aim_arr="2026-12-23 16:11:00 UTC", aim_dep="2026-12-23 16:14:00 UTC", s_cancel="true"),
+            row("P1", "R13", 3, "Dal stasjon", aim_arr="2026-12-23 16:37:00 UTC", s_cancel="true"),
+            row("P2", "R13", 1, "Lysaker stasjon", aim_dep="2026-12-23 16:01:00 UTC"),
+            row("P2", "R13", 2, "Kløfta stasjon", aim_arr="2026-12-23 16:41:00 UTC", arr="2026-12-23 16:43:00 UTC", aim_dep="2026-12-23 16:44:00 UTC"),
+            row("P2", "R13", 3, "Dal stasjon", aim_arr="2026-12-23 17:07:00 UTC", arr="2026-12-23 17:10:00 UTC"),
+            # Started late: cancelled Dal..Kløfta, ran to Lysaker
+            row("H1", "R13", 1, "Dal stasjon", aim_dep="2026-12-23 05:54:00 UTC", s_cancel="true"),
+            row("H1", "R13", 2, "Kløfta stasjon", aim_arr="2026-12-23 06:14:00 UTC", aim_dep="2026-12-23 06:14:00 UTC", s_cancel="true"),
+            row("H1", "R13", 3, "Lysaker stasjon", aim_arr="2026-12-23 06:55:00 UTC"),
+            row("H2", "R13", 1, "Dal stasjon", aim_dep="2026-12-23 06:24:00 UTC"),
+            row("H2", "R13", 2, "Kløfta stasjon", aim_arr="2026-12-23 06:44:00 UTC", aim_dep="2026-12-23 06:44:00 UTC"),
+            row("H2", "R13", 3, "Lysaker stasjon", aim_arr="2026-12-23 07:25:00 UTC", arr="2026-12-23 07:27:00 UTC"),
+        ])
+        journeys = scan.group_journeys(csv_text)
+        trip_ly_dal = {
+            "name": "Lysaker to Dal",
+            "from_name": "Lysaker",
+            "from_nsr": "NSR:StopPlace:58856",
+            "to_name": "Dal",
+            "to_nsr": "NSR:StopPlace:59647",
+            "lines": ["R13"],
+        }
+        hits_tail = scan.find_qualifying(journeys, trip_ly_dal)
+        self.assertEqual(len(hits_tail), 1)
+        self.assertTrue(hits_tail[0]["note"].startswith("Cancelled from Kløfta · Replacement R13 17:01"), hits_tail[0]["note"])
+
+        hits_head = scan.find_qualifying(journeys, TRIP_KL)
+        self.assertEqual(len(hits_head), 1)
+        self.assertTrue(hits_head[0]["note"].startswith("Cancelled to Kløfta · Replacement R13 07:44"), hits_head[0]["note"])
+
     def test_empty_lines_matches_all_vy_lines_and_skips_bad_rows(self):
         csv_text = make_csv([
             row("BAD", "R13", "not-an-int", "Kløfta stasjon", aim_dep="not-a-time"),

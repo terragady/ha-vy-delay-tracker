@@ -126,6 +126,34 @@ def is_cancelled(calls, call_a, call_b):
     )
 
 
+def partial_cancellation_note(calls):
+    """Returns a short note when only part of the train's stops were cancelled, or '' if whole train."""
+    if is_true(calls[0].get("journeyCancellation")):
+        return ""
+    flags = [is_true(c.get("stopCancellation")) for c in calls]
+    if all(flags) or not any(flags):
+        return ""
+    names = [(c.get("stopPointName") or "").removesuffix(" stasjon") for c in calls]
+    cancelled_idx = [i for i, f in enumerate(flags) if f and names[i]]
+    if not cancelled_idx:
+        return ""
+    if len(cancelled_idx) == 1:
+        return f"Cancelled at {names[cancelled_idx[0]]}"
+    if flags[-1] and not flags[0]:
+        start = len(flags) - 1
+        while start > 0 and flags[start - 1]:
+            start -= 1
+        if names[start]:
+            return f"Cancelled from {names[start]}"
+    if flags[0] and not flags[-1]:
+        end = 0
+        while end + 1 < len(flags) and flags[end + 1]:
+            end += 1
+        if names[end]:
+            return f"Cancelled to {names[end]}"
+    return f"Cancelled {names[cancelled_idx[0]]} to {names[cancelled_idx[-1]]}"
+
+
 def served_journeys(journeys, name_a, name_b):
     served = []
     for calls in journeys.values():
@@ -187,6 +215,9 @@ def find_qualifying(journeys, trip):
                 delay, note = None, "No later train that day"
             if delay is not None and delay <= MIN_DELAY_MINUTES:
                 continue
+            partial = partial_cancellation_note(calls)
+            if partial:
+                note = f"{partial} · {note}" if note else partial
         else:
             kind, note = "delay", ""
             actual_arr = local_time(call_b.get("arrivalTime"))

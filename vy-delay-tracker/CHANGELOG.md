@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Added partial-cancellation details to the card note (e.g. `Cancelled from Kløfta · Replacement R13 ...` or `Cancelled to Kløfta · ...`) when only part of a train's route was cancelled.
+
 ## 0.5.0
 
 - Grouped overlapping tracked routes on the same train into a single card with a quick **Matched legs** switcher (automatically updates departure/arrival times, delay badge, and the **Open Vy form** link without duplicate cards or double-counted stats/notifications).
