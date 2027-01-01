@@ -376,6 +376,35 @@ a.btn-primary {
   color: var(--muted); font-size: 13px; align-items: center;
 }
 
+.leg-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.leg-switcher-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.leg-pill {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  background: var(--input-bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.leg-pill:hover { color: var(--text); border-color: var(--border-strong); }
+.leg-pill.active {
+  background: var(--vy-soft);
+  color: var(--vy);
+  border-color: var(--vy);
+  font-weight: 650;
+}
+
 .claim-actions {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   padding-top: 8px;

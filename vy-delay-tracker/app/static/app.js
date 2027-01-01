@@ -528,6 +528,26 @@ function claimCard(claim) {
     ? el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "unclaimed" }, cardEl) }, "Restore")
     : el("button", { className: "ghost", onclick: () => saveClaim(claim, { status: "ignored" }, cardEl) }, "Ignore");
 
+  const legBar = claim.legs && claim.legs.length > 1
+    ? el("div", { className: "leg-switcher" },
+        el("span", { className: "leg-switcher-label" }, "Matched legs:"),
+        ...claim.legs.map((leg, idx) => {
+          const active = leg.from_nsr === claim.from_nsr && leg.to_nsr === claim.to_nsr;
+          const suffix = leg.delay_minutes != null ? ` (+${leg.delay_minutes}m)` : "";
+          return el("button", {
+            type: "button",
+            className: "leg-pill" + (active ? " active" : ""),
+            disabled: active,
+            onclick: () => saveClaim(claim, {
+              status: status.value,
+              case_number: caseNumber.value.trim(),
+              paid_nok: status.value === "no_compensation" ? null : paid.value.trim(),
+              leg_index: idx,
+            }, cardEl),
+          }, `${leg.from_name} → ${leg.to_name}${suffix}`);
+        }))
+    : "";
+
   cardEl.append(
     el("div", { className: "claim-top" },
       el("div", { className: "claim-left" },
@@ -536,6 +556,7 @@ function claimCard(claim) {
         el("span", { className: "route-title" }, `${claim.from_name} → ${claim.to_name}`),
         el("span", { className: "when" }, `${claim.operating_date} · ${claim.dep_local}`)),
       el("div", { className: "claim-right" }, outcome, late)),
+    legBar,
     el("div", { className: "claim-meta" }, ...metaItems),
     el("div", { className: "claim-actions" },
       el("a", { className: "btn-primary", href: claim.claim_url, target: "_blank", rel: "noopener noreferrer" }, "Open Vy form"),

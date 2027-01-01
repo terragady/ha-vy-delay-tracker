@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Grouped overlapping tracked routes on the same train into a single card with a quick **Matched legs** switcher (automatically updates departure/arrival times, delay badge, and the **Open Vy form** link without duplicate cards or double-counted stats/notifications).
+- Added automatic SQLite migration (`user_version = 3`) to consolidate existing claims by train ID while preserving statuses, claim IDs, and payouts.
+
 ## 0.4.5
 
 - Added a **Reset claims history** button in Settings with a confirmation dialog (clears saved delays and payout history while preserving settings and tracked routes).

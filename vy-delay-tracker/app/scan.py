@@ -198,7 +198,7 @@ def find_qualifying(journeys, trip):
 
         found.append(
             {
-                "key": f"{calls[0]['datedServiceJourneyId']}|{trip['from_name']}|{trip['to_name']}",
+                "key": calls[0]["datedServiceJourneyId"],
                 "trip": trip["name"],
                 "from_name": trip["from_name"],
                 "from_nsr": trip["from_nsr"],

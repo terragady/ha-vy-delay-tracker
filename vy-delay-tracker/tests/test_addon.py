@@ -267,6 +267,88 @@ class AppApiTests(unittest.TestCase):
                 with self.main.db:
                     self.main.db.execute("DELETE FROM claims WHERE key = 'mig1'")
 
+    def test_multi_leg_same_train_grouping_and_switching(self):
+        csv_text = make_csv([
+            row("T99", "R13", 1, "Lysaker stasjon", aim_dep="2026-12-23 15:31:00 UTC"),
+            row("T99", "R13", 2, "Kløfta stasjon", aim_arr="2026-12-23 16:11:00 UTC", arr="2026-12-23 16:51:00 UTC", aim_dep="2026-12-23 16:14:00 UTC"),
+            row("T99", "R13", 3, "Dal stasjon", aim_arr="2026-12-23 16:37:00 UTC", arr="2026-12-23 17:19:00 UTC"),
+        ])
+        orig_fetch = scan.fetch_day
+        orig_notify = self.main.notify
+        self.main.notify = lambda *a, **kw: False
+        scan.fetch_day = lambda d: csv_text if d == date(2026, 12, 23) else None
+        try:
+            self.post("api/settings", {
+                "scan_time": "08:00",
+                "pass_price": 2400,
+                "trips": [
+                    {"name": "Lysaker to Kløfta", "from_name": "Lysaker", "from_nsr": "NSR:StopPlace:58856", "to_name": "Kløfta", "to_nsr": "NSR:StopPlace:58964", "lines": ["R13"]},
+                    {"name": "Kløfta to Dal", "from_name": "Kløfta", "from_nsr": "NSR:StopPlace:58964", "to_name": "Dal", "to_nsr": "NSR:StopPlace:59647", "lines": ["R13"]},
+                ],
+            })
+            _, days_loaded, added = self.main.scan_days([date(2026, 12, 23)], notify_after=False, update_cursor=False)
+            self.assertEqual(days_loaded, 1)
+            self.assertEqual(added, 1)
+
+            # Should appear as ONE card with 2 legs, matching primary route first
+            _, raw = self.get("api/claims?status=all")
+            data = json.loads(raw)
+            self.assertEqual(data["total"], 1)
+            claim = data["claims"][0]
+            self.assertEqual(claim["from_name"], "Lysaker")
+            self.assertEqual(claim["to_name"], "Kløfta")
+            self.assertEqual(claim["delay_minutes"], 40)
+            self.assertEqual(len(claim["legs"]), 2)
+            self.assertIn("Dal", data["filters"]["stations"])
+
+            # Station filter for secondary leg station ("Dal") still finds the grouped train
+            _, dal_raw = self.get("api/claims?status=all&station=Dal")
+            self.assertEqual(json.loads(dal_raw)["total"], 1)
+
+            # Switch active leg to index 1 (Kløfta -> Dal)
+            self.post(f"api/claims/{claim['id']}", {
+                "status": "unclaimed",
+                "case_number": "",
+                "paid_nok": "",
+                "leg_index": 1,
+            })
+            _, after_raw = self.get("api/claims?status=all")
+            switched = json.loads(after_raw)["claims"][0]
+            self.assertEqual(switched["from_name"], "Kløfta")
+            self.assertEqual(switched["to_name"], "Dal")
+            self.assertEqual(switched["delay_minutes"], 42)
+            self.assertIn("manualJourneyInfo.arrivalStation.stationName=Dal", switched["claim_url"])
+
+            # Rescanning does not duplicate or reset chosen leg
+            _, _, added2 = self.main.scan_days([date(2026, 12, 23)], notify_after=False, update_cursor=False)
+            self.assertEqual(added2, 0)
+            _, after2 = self.get("api/claims?status=all")
+            self.assertEqual(json.loads(after2)["claims"][0]["to_name"], "Dal")
+
+            # v2 -> v3 migration consolidates legacy split keys into 1 row with 2 legs
+            self.post("api/claims/reset", {})
+            with self.main.db_lock:
+                with self.main.db:
+                    self.main.db.execute(
+                        "INSERT INTO claims (key,trip,from_name,from_nsr,to_name,to_nsr,line,operating_date,dep_local,dep_utc,arr_local,final_stop,kind,delay_minutes,note,status) "
+                        "VALUES ('2026-12-23:J_DUP|Lysaker|Kløfta','Lysaker to Kløfta','Lysaker','NSR:StopPlace:58856','Kløfta','NSR:StopPlace:58964','R13','2026-12-23','16:31','2026-12-23T15:31Z','17:11','Dal','delay',40,'','unclaimed')"
+                    )
+                    self.main.db.execute(
+                        "INSERT INTO claims (key,trip,from_name,from_nsr,to_name,to_nsr,line,operating_date,dep_local,dep_utc,arr_local,final_stop,kind,delay_minutes,note,status) "
+                        "VALUES ('2026-12-23:J_DUP|Kløfta|Dal','Kløfta to Dal','Kløfta','NSR:StopPlace:58964','Dal','NSR:StopPlace:59647','R13','2026-12-23','17:14','2026-12-23T16:14Z','17:37','Dal','delay',42,'','submitted')"
+                    )
+                    self.main.migrate_v2_group_by_train()
+            _, mig_raw = self.get("api/claims?status=all")
+            mig = json.loads(mig_raw)
+            self.assertEqual(mig["total"], 1)
+            self.assertEqual(mig["claims"][0]["status"], "submitted")
+            self.assertEqual(mig["claims"][0]["to_name"], "Dal")
+            self.assertEqual(len(mig["claims"][0]["legs"]), 2)
+        finally:
+            scan.fetch_day = orig_fetch
+            self.main.notify = orig_notify
+            self.post("api/claims/reset", {})
+
     def test_frontend_assets_and_js_syntax(self):
         js = (APP_DIR / "static" / "app.js").read_text()
         for path, mime in [("/", "text/html"), ("/styles.css", "text/css"), ("/app.js", "application/javascript")]:

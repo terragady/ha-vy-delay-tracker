@@ -108,6 +108,61 @@ def migrate_v1_utc_timestamps():
         )
 
 
+LEG_FIELDS = (
+    "trip", "from_name", "from_nsr", "to_name", "to_nsr",
+    "dep_local", "dep_utc", "arr_local", "kind", "delay_minutes", "note",
+)
+
+
+def extract_leg(row):
+    return {k: row[k] for k in LEG_FIELDS}
+
+
+def parse_legs(row):
+    raw = row["legs_json"] if "legs_json" in row.keys() else "[]"
+    try:
+        parsed = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        parsed = []
+    if not isinstance(parsed, list) or not parsed:
+        return [extract_leg(row)]
+    return [extract_leg(leg) for leg in parsed if isinstance(leg, dict) and leg.get("from_nsr") and leg.get("to_nsr")]
+
+
+def merge_legs(existing, incoming):
+    merged = []
+    seen = set()
+    for leg in [*existing, *incoming]:
+        sig = (leg["from_nsr"], leg["to_nsr"])
+        if sig in seen:
+            continue
+        seen.add(sig)
+        merged.append(extract_leg(leg))
+    return merged
+
+
+def migrate_v2_group_by_train():
+    """Groups legacy per-route rows (key = trainId|from|to) into one row per train with legs_json."""
+    rows = db.execute("SELECT * FROM claims ORDER BY id ASC").fetchall()
+    groups = {}
+    for r in rows:
+        train_id = r["key"].split("|", 1)[0]
+        groups.setdefault(train_id, []).append(r)
+
+    rank = {"paid": 0, "submitted": 1, "no_compensation": 2, "ignored": 3, "unclaimed": 4}
+    for train_id, group in groups.items():
+        primary = min(group, key=lambda r: (rank.get(r["status"], 5), r["id"]))
+        ordered = [primary, *(r for r in group if r["id"] != primary["id"])]
+        legs = merge_legs([], [extract_leg(r) for r in ordered])
+        for dup in group:
+            if dup["id"] != primary["id"]:
+                db.execute("DELETE FROM claims WHERE id = ?", (dup["id"],))
+        db.execute(
+            "UPDATE claims SET key = ?, legs_json = ? WHERE id = ?",
+            (train_id, json.dumps(legs), primary["id"]),
+        )
+
+
 def init_db():
     with db_lock:
         db.executescript(
@@ -122,7 +177,8 @@ def init_db():
                 case_number TEXT NOT NULL DEFAULT '',
                 paid_nok REAL,
                 notified INTEGER NOT NULL DEFAULT 0,
-                submitted_at TEXT
+                submitted_at TEXT,
+                legs_json TEXT NOT NULL DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             """
@@ -139,6 +195,14 @@ def init_db():
             with db:
                 migrate_v1_utc_timestamps()
                 db.execute("PRAGMA user_version = 2")
+            ver = 2
+        if ver < 3:
+            cols = {r["name"] for r in db.execute("PRAGMA table_info(claims)").fetchall()}
+            with db:
+                if "legs_json" not in cols:
+                    db.execute("ALTER TABLE claims ADD COLUMN legs_json TEXT NOT NULL DEFAULT '[]'")
+                migrate_v2_group_by_train()
+                db.execute("PRAGMA user_version = 3")
 
 
 init_db()
@@ -432,14 +496,28 @@ def scan_days(days, notify_after=True, mode="scan", update_cursor=True):
                             batch.extend(scan.find_qualifying(journeys, trip))
                         if batch:
                             notified_val = 0 if notify_after else 1
+                            by_train = {}
+                            for claim in batch:
+                                by_train.setdefault(claim["key"], []).append(claim)
                             with db_lock:
                                 with db:
-                                    for claim in batch:
-                                        row = {**claim, "notified": notified_val}
-                                        columns = ", ".join(row)
-                                        marks = ", ".join(f":{k}" for k in row)
-                                        cur = db.execute(f"INSERT OR IGNORE INTO claims ({columns}) VALUES ({marks})", row)
-                                        added += cur.rowcount
+                                    for train_id, train_claims in by_train.items():
+                                        new_legs = merge_legs([], [extract_leg(c) for c in train_claims])
+                                        existing = db.execute("SELECT * FROM claims WHERE key = ?", (train_id,)).fetchone()
+                                        if existing is None:
+                                            row = {**train_claims[0], "notified": notified_val, "legs_json": json.dumps(new_legs)}
+                                            columns = ", ".join(row)
+                                            marks = ", ".join(f":{k}" for k in row)
+                                            db.execute(f"INSERT INTO claims ({columns}) VALUES ({marks})", row)
+                                            added += 1
+                                        else:
+                                            cur_legs = parse_legs(existing)
+                                            merged = merge_legs(cur_legs, new_legs)
+                                            if merged != cur_legs:
+                                                db.execute(
+                                                    "UPDATE claims SET legs_json = ? WHERE id = ?",
+                                                    (json.dumps(merged), existing["id"]),
+                                                )
                 except Exception as err:
                     msg = f"{day.isoformat()}: {err}"
                     print(f"Scan day failed ({msg})", flush=True)
@@ -527,12 +605,24 @@ def scheduler():
 
 def serialize(row, settings):
     claim = dict(row)
-    claim["claim_url"] = scan.claim_url(
-        claim,
-        settings.get("contact_name", ""),
-        settings.get("contact_email", ""),
-        settings.get("bank_account", ""),
-    )
+    legs = parse_legs(row)
+    contact_name = settings.get("contact_name", "")
+    contact_email = settings.get("contact_email", "")
+    bank_account = settings.get("bank_account", "")
+    claim["claim_url"] = scan.claim_url(claim, contact_name, contact_email, bank_account)
+    claim["legs"] = [
+        {
+            **leg,
+            "claim_url": scan.claim_url(
+                {**claim, **leg},
+                contact_name,
+                contact_email,
+                bank_account,
+            ),
+        }
+        for leg in legs
+    ]
+    claim.pop("legs_json", None)
     claim["deadline"] = add_months(date.fromisoformat(claim["operating_date"]), 3).isoformat()
     return claim
 
@@ -548,8 +638,12 @@ def build_claim_filters(params):
         base_where.append("line = ?")
         base_args.append(line)
     if station:
-        base_where.append("(from_name = ? OR to_name = ?)")
-        base_args.extend([station, station])
+        base_where.append(
+            "(from_name = ? OR to_name = ? OR EXISTS ("
+            "SELECT 1 FROM json_each(legs_json) "
+            "WHERE json_extract(value, '$.from_name') = ? OR json_extract(value, '$.to_name') = ?))"
+        )
+        base_args.extend([station, station, station, station])
     if q:
         esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pat = f"%{esc}%"
@@ -599,7 +693,11 @@ def query_claims(params):
         all_stations = [
             r[0]
             for r in db.execute(
-                "SELECT DISTINCT from_name AS s FROM claims UNION SELECT DISTINCT to_name AS s FROM claims ORDER BY s"
+                "SELECT DISTINCT from_name AS s FROM claims "
+                "UNION SELECT DISTINCT to_name AS s FROM claims "
+                "UNION SELECT DISTINCT json_extract(j.value, '$.from_name') AS s FROM claims, json_each(claims.legs_json) AS j "
+                "UNION SELECT DISTINCT json_extract(j.value, '$.to_name') AS s FROM claims, json_each(claims.legs_json) AS j "
+                "ORDER BY s"
             ).fetchall()
             if r[0]
         ]
@@ -1003,21 +1101,40 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self.reply({"error": "invalid id"}, status=400)
             case_number = str(payload.get("case_number", "")).strip()[:80]
+            raw_leg_index = payload.get("leg_index")
+            leg_index = None
+            if raw_leg_index is not None:
+                if isinstance(raw_leg_index, bool):
+                    return self.reply({"error": "invalid leg_index"}, status=400)
+                try:
+                    leg_index = int(raw_leg_index)
+                except (TypeError, ValueError):
+                    return self.reply({"error": "invalid leg_index"}, status=400)
+
             today_iso = datetime.now(scan.OSLO).date().isoformat()
             with db_lock:
+                existing = db.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+                if existing is None:
+                    return self.reply({"error": "claim not found"}, status=404)
+
+                leg_updates = {}
+                if leg_index is not None:
+                    legs = parse_legs(existing)
+                    if leg_index < 0 or leg_index >= len(legs):
+                        return self.reply({"error": "leg_index out of range"}, status=400)
+                    leg_updates = legs[leg_index]
+
                 with db:
+                    set_clauses = ["status = ?", "case_number = ?", "paid_nok = ?"]
+                    args = [status, case_number, paid_value]
                     if status == "submitted":
-                        cur = db.execute(
-                            "UPDATE claims SET status = ?, case_number = ?, paid_nok = ?, submitted_at = COALESCE(submitted_at, ?) WHERE id = ?",
-                            (status, case_number, paid_value, today_iso, claim_id),
-                        )
-                    else:
-                        cur = db.execute(
-                            "UPDATE claims SET status = ?, case_number = ?, paid_nok = ? WHERE id = ?",
-                            (status, case_number, paid_value, claim_id),
-                        )
-            if cur.rowcount == 0:
-                return self.reply({"error": "claim not found"}, status=404)
+                        set_clauses.append("submitted_at = COALESCE(submitted_at, ?)")
+                        args.append(today_iso)
+                    for col, val in leg_updates.items():
+                        set_clauses.append(f"{col} = ?")
+                        args.append(val)
+                    args.append(claim_id)
+                    db.execute(f"UPDATE claims SET {', '.join(set_clauses)} WHERE id = ?", args)
             return self.reply({"ok": True})
 
         self.reply({"error": "not found"}, status=404)
